@@ -1,0 +1,38 @@
+# Executables and build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+media-rating-tui
+media-rating-tui.*
+
+# Test and profiling artifacts
+*.test
+*.out
+*.prof
+*.db
+
+# Runtime logs and local directories
+logs/
+*.log
+
+# Editor & IDE configurations
+# Visual Studio Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# JetBrains IDEs (GoLand, IntelliJ IDEA)
+.idea/
+*.iws
+*.iml
+*.ipr
+/out/
+
+# Operating System specific files
+.DS_Store
+Thumbs.db
