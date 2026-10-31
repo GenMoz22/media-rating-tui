@@ -2,10 +2,13 @@ package ui
 
 import (
 	"database/sql"
-	"media-rating-tui/internal/models"
-	"media-rating-tui/internal/config"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"media-rating-tui/internal/config"
+	"media-rating-tui/internal/models"
 )
 
 // ViewState defines active navigation screens in the application.
@@ -28,6 +31,18 @@ const (
 	MediaMovie
 )
 
+// GetScoreRange returns the minimum, maximum, and display hint string for score inputs based on config score type.
+func GetScoreRange(scoreType string) (min, max float64, labelHint string) {
+	switch strings.ToLower(scoreType) {
+		case "decimal":
+			return 0.0, 10.0, "(0-10)"
+		case "stars":
+			return 0.0, 5.0, "(0-5)"
+		default:
+			return 0.0, 100.0, "(0-100)"
+	}
+}
+
 // Model holds the complete TUI runtime state.
 type Model struct {
 	DB            *sql.DB
@@ -47,10 +62,16 @@ type Model struct {
 	ArchiveCursor int   // Selected index in archive view
 }
 
+// Init satisfies the tea.Model interface requirement.
+func (m Model) Init() tea.Cmd {
+	return textinput.Blink
+}
+
 // NewModel instantiates the primary Bubble Tea model.
-func NewModel(database *sql.DB) Model {
+func NewModel(database *sql.DB, cfg config.Config) Model {
 	m := Model{
 		DB:        database,
+		Cfg:       cfg,
 		State:     StateSelector,
 		MediaType: MediaComic,
 	}
@@ -58,19 +79,38 @@ func NewModel(database *sql.DB) Model {
 	return m
 }
 
+// getMediaConfig retrieves the appropriate configuration block for the active media type based on config.yaml structure.
+func (m *Model) getMediaConfig() config.MediaConfig {
+	switch m.MediaType {
+		case MediaComic:
+			return m.Cfg.Settings.Comic
+		case MediaAnime:
+			return m.Cfg.Settings.Anime
+		default:
+			return config.MediaConfig{Score: "default"}
+	}
+}
+
+// initInputs initializes the form input fields dynamically based on the active media configuration.
 func (m *Model) initInputs() {
 	var inputs []textinput.Model
+	mediaCfg := m.getMediaConfig()
+	_, _, scoreHint := GetScoreRange(mediaCfg.Score)
 
 	if m.MediaType == MediaComic {
 		labels := []string{
 			"Title", "Author", "Artist", "Publisher", "Year",
-			"Plot (0-100)", "World Building (0-100)", "Character Dev (0-100)",
-			"Drawing (0-100)", "Direction (0-100)", "Inking & Color (0-100)",
-			"Paneling (0-100)", "Visual Pacing (0-100)", "Lettering (0-100)",
+			"Plot", "World Building", "Character Dev",
+			"Drawing", "Direction", "Inking & Color",
+			"Paneling", "Visual Pacing", "Lettering",
 		}
 		for i, label := range labels {
 			t := textinput.New()
-			t.Placeholder = label
+			placeholder := label
+			if i >= 5 {
+				placeholder = label + " " + scoreHint
+			}
+			t.Placeholder = placeholder
 			t.CharLimit = 100
 			t.Width = 35
 			if i == 0 {
@@ -81,13 +121,17 @@ func (m *Model) initInputs() {
 	} else if m.MediaType == MediaAnime {
 		labels := []string{
 			"Title", "Studio", "Director", "Episodes", "Year",
-			"Plot (0-100)", "World Building (0-100)", "Character Dev (0-100)",
-			"Character Design (0-100)", "Animations (0-100)", "Direction (0-100)", "Backdrops (0-100)",
-			"Opening / OP (0-100)", "OST (0-100)", "Ending / ED (0-100)", "Sync & SFX (0-100)",
+			"Plot", "World Building", "Character Dev",
+			"Character Design", "Animations", "Direction", "Backdrops",
+			"Opening / OP", "OST", "Ending / ED", "Sync & SFX",
 		}
 		for i, label := range labels {
 			t := textinput.New()
-			t.Placeholder = label
+			placeholder := label
+			if i >= 5 {
+				placeholder = label + " " + scoreHint
+			}
+			t.Placeholder = placeholder
 			t.CharLimit = 100
 			t.Width = 35
 			if i == 0 {
@@ -96,11 +140,14 @@ func (m *Model) initInputs() {
 			inputs = append(inputs, t)
 		}
 	} else {
-		// Fallback placeholder for future expansions
-		labels := []string{"Title", "Creator", "Year", "Score (0-100)"}
+		labels := []string{"Title", "Creator", "Year", "Score"}
 		for i, label := range labels {
 			t := textinput.New()
-			t.Placeholder = label
+			placeholder := label
+			if i >= 3 {
+				placeholder = label + " " + scoreHint
+			}
+			t.Placeholder = placeholder
 			t.CharLimit = 100
 			t.Width = 35
 			if i == 0 {
