@@ -9,6 +9,7 @@ Evaluated items are stored locally in an SQLite database.
 - **SQLite Storage**: Saves evaluations locally with metadata and calculated final scores.
 - **Archive & Editor**: Browse past records directly inside the TUI and update existing scores.
 - **Fast Block Navigation**: Quickly navigate through evaluation blocks using dedicated hotkeys.
+- **YAML-Based Configuration System**: Full control over scoring scales (`Default`, `Decimal`, `Stars`) and custom block/section weighting profiles via `config.yaml`
 - **Charm Suite UI**: Powered by [Bubble Tea](https://github.com/charmbracelet/bubbletea) and styled with [Lip Gloss](https://github.com/charmbracelet/lipgloss).
 
 ---
@@ -34,6 +35,8 @@ go build -o media-rating-tui main.go
 # Run the TUI
 ./media-rating-tui
 ```
+### Configuration
+The application automatically checks for a config.yaml file in the current working directory or creates a default one in `~/.media-rating-tui/config.yaml` upon initial startup.
 
 ---
 
@@ -84,5 +87,5 @@ go build -o media-rating-tui main.go
         ├── view_comic.go   # Comic form component
         └── view_compare.go # Dashboard, Archive & Help views
 ```
-```
+
 
