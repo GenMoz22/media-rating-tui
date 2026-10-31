@@ -1,10 +1,10 @@
-`media-rating-tui` is a Terminal User Interface (TUI) application written in Go.
-It replaces basic single-score reviews with a weighted multi-criteria calculation system tailored for different media formats. Evaluated items are stored locally in an SQLite database.
+media-rating-tui is a Terminal User Interface (TUI) application written in Go.
+It replaces basic single-score reviews with a weighted multi-criteria calculation system tailored for different media formats. 
+Evaluated items are stored locally in an SQLite database.
 
 ---
 
 ## Features
-
 - **Multi-Media Rating Engine**: Weighted formulas for different media types.
 - **SQLite Storage**: Saves evaluations locally with metadata and calculated final scores.
 - **Archive & Editor**: Browse past records directly inside the TUI and update existing scores.
@@ -16,7 +16,6 @@ It replaces basic single-score reviews with a weighted multi-criteria calculatio
 ## Installation
 
 ### Prerequisites
-
 - [Go](https://go.dev/doc/install) 1.21 or higher
 - CGO enabled (required for `mattn/go-sqlite3`)
 
@@ -24,7 +23,7 @@ It replaces basic single-score reviews with a weighted multi-criteria calculatio
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/media-rating-tui.git
+git clone https://github.com/GenMoz22/media-rating-tui.git
 
 # Navigate into the directory
 cd media-rating-tui
@@ -84,5 +83,6 @@ go build -o media-rating-tui main.go
         ├── view_anime.go   # Anime form component
         ├── view_comic.go   # Comic form component
         └── view_compare.go # Dashboard, Archive & Help views
+```
 ```
 
