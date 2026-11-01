@@ -2,6 +2,8 @@ package ui
 
 import (
 	"database/sql"
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
@@ -53,6 +55,8 @@ type Model struct {
 	Inputs        []textinput.Model
 	ComicModel    models.Comic
 	AnimeModel    models.Anime
+	ComicsList    []models.Comic
+	AnimeList     []models.Anime
 	ErrorMsg      string
 	SuccessMsg    string
 	Saved         bool
@@ -158,4 +162,42 @@ func (m *Model) initInputs() {
 	}
 	m.Inputs = inputs
 	m.FocusIndex = 0
+}
+
+// loadComicInputs populates form inputs with existing comic record values for editing.
+func (m *Model) loadComicInputs(c models.Comic) {
+	m.Inputs[0].SetValue(c.Title)
+	m.Inputs[1].SetValue(c.Author)
+	m.Inputs[2].SetValue(c.Artist)
+	m.Inputs[3].SetValue(c.Publisher)
+	m.Inputs[4].SetValue(strconv.Itoa(c.Year))
+	m.Inputs[5].SetValue(fmt.Sprintf("%.1f", c.ScorePlot))
+	m.Inputs[6].SetValue(fmt.Sprintf("%.1f", c.ScoreWorldBuilding))
+	m.Inputs[7].SetValue(fmt.Sprintf("%.1f", c.ScoreCharacter))
+	m.Inputs[8].SetValue(fmt.Sprintf("%.1f", c.ScoreDrawing))
+	m.Inputs[9].SetValue(fmt.Sprintf("%.1f", c.ScoreDirection))
+	m.Inputs[10].SetValue(fmt.Sprintf("%.1f", c.ScoreInkingColor))
+	m.Inputs[11].SetValue(fmt.Sprintf("%.1f", c.ScorePaneling))
+	m.Inputs[12].SetValue(fmt.Sprintf("%.1f", c.ScorePacing))
+	m.Inputs[13].SetValue(fmt.Sprintf("%.1f", c.ScoreLettering))
+}
+
+// loadAnimeInputs populates form inputs with existing anime record values for editing.
+func (m *Model) loadAnimeInputs(a models.Anime) {
+	m.Inputs[0].SetValue(a.Title)
+	m.Inputs[1].SetValue(a.Studio)
+	m.Inputs[2].SetValue(a.Director)
+	m.Inputs[3].SetValue(strconv.Itoa(a.Episodes))
+	m.Inputs[4].SetValue(strconv.Itoa(a.Year))
+	m.Inputs[5].SetValue(fmt.Sprintf("%.1f", a.ScorePlot))
+	m.Inputs[6].SetValue(fmt.Sprintf("%.1f", a.ScoreWorldBuilding))
+	m.Inputs[7].SetValue(fmt.Sprintf("%.1f", a.ScoreCharacter))
+	m.Inputs[8].SetValue(fmt.Sprintf("%.1f", a.ScoreCharDesign))
+	m.Inputs[9].SetValue(fmt.Sprintf("%.1f", a.ScoreAnimations))
+	m.Inputs[10].SetValue(fmt.Sprintf("%.1f", a.ScoreDirection))
+	m.Inputs[11].SetValue(fmt.Sprintf("%.1f", a.ScoreBackdrops))
+	m.Inputs[12].SetValue(fmt.Sprintf("%.1f", a.ScoreOP))
+	m.Inputs[13].SetValue(fmt.Sprintf("%.1f", a.ScoreOST))
+	m.Inputs[14].SetValue(fmt.Sprintf("%.1f", a.ScoreED))
+	m.Inputs[15].SetValue(fmt.Sprintf("%.1f", a.ScoreSync))
 }

@@ -23,6 +23,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.State = StateSelector
 						m.ErrorMsg = ""
 						m.SuccessMsg = ""
+						m.EditingID = 0
 						return m, nil
 					}
 				case "?":
@@ -59,10 +60,17 @@ func (m Model) updateSelector(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.initInputs()
 		case "enter":
+			m.EditingID = 0
 			m.State = StateForm
 			m.initInputs()
 		case "s":
 			m.State = StateArchive
+			m.ArchiveCursor = 0
+			if m.MediaType == MediaComic {
+				m.ComicsList, _ = db.GetAllComics(m.DB)
+			} else {
+				m.AnimeList, _ = db.GetAllAnime(m.DB)
+			}
 	}
 	return m, nil
 }
@@ -215,7 +223,7 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 		}
 
 		m.SuccessMsg = "Anime entry successfully recorded!"
-		m.State =StateSelector
+		m.State = StateSelector
 		m.EditingID = 0
 		return m, nil
 	}
@@ -225,11 +233,46 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 
 func (m Model) updateArchive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
+		case "m":
+			if m.MediaType == MediaComic {
+				m.MediaType = MediaAnime
+				m.AnimeList, _ = db.GetAllAnime(m.DB)
+			} else {
+				m.MediaType = MediaComic
+				m.ComicsList, _ = db.GetAllComics(m.DB)
+			}
+			m.ArchiveCursor = 0
 		case "j", "down":
-			m.ArchiveCursor++
+			maxLen := 0
+			if m.MediaType == MediaComic {
+				maxLen = len(m.ComicsList)
+			} else {
+				maxLen = len(m.AnimeList)
+			}
+			if maxLen > 0 && m.ArchiveCursor < maxLen-1 {
+				m.ArchiveCursor++
+			}
 		case "k", "up":
 			if m.ArchiveCursor > 0 {
 				m.ArchiveCursor--
+			}
+		case "e", "enter":
+			if m.MediaType == MediaComic {
+				if len(m.ComicsList) > 0 && m.ArchiveCursor < len(m.ComicsList) {
+					comic := m.ComicsList[m.ArchiveCursor]
+					m.EditingID = comic.ID
+					m.initInputs()
+					m.loadComicInputs(comic)
+					m.State = StateForm
+				}
+			} else {
+				if len(m.AnimeList) > 0 && m.ArchiveCursor < len(m.AnimeList) {
+					anime := m.AnimeList[m.ArchiveCursor]
+					m.EditingID = anime.ID
+					m.initInputs()
+					m.loadAnimeInputs(anime)
+					m.State = StateForm
+				}
 			}
 	}
 	return m, nil
