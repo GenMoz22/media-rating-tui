@@ -126,7 +126,29 @@ func renderArchiveView(m Model) string {
 	}
 
 	sb.WriteString(ActivePanelStyle.Render(panel.String()) + "\n")
-	sb.WriteString(HelpBarStyle.Render("[j/k] Up/Down | [e] Edit Selected Record | [Esc] Return to Dashboard"))
+
+	if m.ConfirmDelete {
+		targetTitle := ""
+		var targetID int64
+		if m.MediaType == MediaComic && len(m.ComicsList) > 0 && m.ArchiveCursor < len(m.ComicsList) {
+			targetTitle = m.ComicsList[m.ArchiveCursor].Title
+			targetID = m.ComicsList[m.ArchiveCursor].ID
+		} else if m.MediaType == MediaAnime && len(m.AnimeList) > 0 && m.ArchiveCursor < len(m.AnimeList) {
+			targetTitle = m.AnimeList[m.ArchiveCursor].Title
+			targetID = m.AnimeList[m.ArchiveCursor].ID
+		}
+		confirmText := fmt.Sprintf("CONFIRM DELETE: \"%s\" (ID %d) — Press [y] to delete or [n/Esc] to cancel.", targetTitle, targetID)
+		sb.WriteString(lipgloss.NewStyle().Bold(true).Foreground(ColorDanger).Render(confirmText) + "\n")
+	}
+
+	if m.SuccessMsg != "" {
+		sb.WriteString(lipgloss.NewStyle().Foreground(ColorHighlight).Render(m.SuccessMsg) + "\n")
+	}
+	if m.ErrorMsg != "" {
+		sb.WriteString(lipgloss.NewStyle().Foreground(ColorDanger).Render("Error: "+m.ErrorMsg) + "\n")
+	}
+
+	sb.WriteString(HelpBarStyle.Render("[j/k] Up/Down | [e] Edit Selected Record | [d] Delete Selected Record | [Esc] Return to Dashboard"))
 	return sb.String()
 }
 
@@ -143,6 +165,7 @@ func renderHelpView() string {
 	panel.WriteString("  Enter           : Submit form or start evaluation\n")
 	panel.WriteString("  s               : Open SQLite database archive & record editor\n")
 	panel.WriteString("  e               : Edit selected record in archive view\n")
+	panel.WriteString("  d               : Delete selected record in archive view\n")
 	panel.WriteString("  ?               : Toggle help screen\n")
 	panel.WriteString("  Esc             : Back / Clear filter\n")
 	panel.WriteString("  Ctrl+C          : Exit application\n")

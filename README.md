@@ -53,6 +53,7 @@ The application automatically checks for a config.yaml file in the current worki
 | `Enter` | Form (Last field) | Submit form and record entry into SQLite |
 | `j` / `k` | Archive | Move cursor Down / Up through stored entries |
 | `e` | Archive | Edit selected entry |
+| `d` | Archive | Delete selected entry (with confirmation) |
 | `?` | Global | Toggle Help Overlay |
 | `Esc` | Global | Return to Dashboard / Cancel current view |
 | `Ctrl+C` | Global | Quit application |

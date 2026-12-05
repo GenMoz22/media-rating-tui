@@ -19,15 +19,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case "ctrl+c":
 					return m, tea.Quit
 				case "esc":
+					if m.State == StateArchive && m.ConfirmDelete {
+						m.ConfirmDelete = false
+						return m, nil
+					}
 					if m.State != StateSelector {
 						m.State = StateSelector
 						m.ErrorMsg = ""
 						m.SuccessMsg = ""
 						m.EditingID = 0
+						m.ConfirmDelete = false
 						return m, nil
 					}
 				case "?":
 					if m.State != StateHelp {
+						m.ConfirmDelete = false
 						m.State = StateHelp
 						return m, nil
 					}
@@ -61,11 +67,15 @@ func (m Model) updateSelector(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.initInputs()
 		case "enter":
 			m.EditingID = 0
+			m.ConfirmDelete = false
 			m.State = StateForm
 			m.initInputs()
 		case "s":
 			m.State = StateArchive
 			m.ArchiveCursor = 0
+			m.ConfirmDelete = false
+			m.ErrorMsg = ""
+			m.SuccessMsg = ""
 			if m.MediaType == MediaComic {
 				m.ComicsList, _ = db.GetAllComics(m.DB)
 			} else {
@@ -232,8 +242,48 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) updateArchive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.ConfirmDelete {
+		switch msg.String() {
+			case "y", "Y":
+				m.ErrorMsg = ""
+				m.SuccessMsg = ""
+				if m.MediaType == MediaComic {
+					if len(m.ComicsList) > 0 && m.ArchiveCursor < len(m.ComicsList) {
+						target := m.ComicsList[m.ArchiveCursor]
+						if err := db.DeleteComic(m.DB, target.ID); err != nil {
+							m.ErrorMsg = fmt.Sprintf("Database Error: %v", err)
+						} else {
+							m.SuccessMsg = fmt.Sprintf("Deleted comic \"%s\" (ID %d).", target.Title, target.ID)
+							m.ComicsList, _ = db.GetAllComics(m.DB)
+							if m.ArchiveCursor >= len(m.ComicsList) && m.ArchiveCursor > 0 {
+								m.ArchiveCursor--
+							}
+						}
+					}
+				} else if m.MediaType == MediaAnime {
+					if len(m.AnimeList) > 0 && m.ArchiveCursor < len(m.AnimeList) {
+						target := m.AnimeList[m.ArchiveCursor]
+						if err := db.DeleteAnime(m.DB, target.ID); err != nil {
+							m.ErrorMsg = fmt.Sprintf("Database Error: %v", err)
+						} else {
+							m.SuccessMsg = fmt.Sprintf("Deleted anime \"%s\" (ID %d).", target.Title, target.ID)
+							m.AnimeList, _ = db.GetAllAnime(m.DB)
+							if m.ArchiveCursor >= len(m.AnimeList) && m.ArchiveCursor > 0 {
+								m.ArchiveCursor--
+							}
+						}
+					}
+				}
+				m.ConfirmDelete = false
+			case "n", "N":
+				m.ConfirmDelete = false
+		}
+		return m, nil
+	}
+
 	switch msg.String() {
 		case "m":
+			m.ConfirmDelete = false
 			if m.MediaType == MediaComic {
 				m.MediaType = MediaAnime
 				m.AnimeList, _ = db.GetAllAnime(m.DB)
@@ -243,6 +293,7 @@ func (m Model) updateArchive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.ArchiveCursor = 0
 		case "j", "down":
+			m.ConfirmDelete = false
 			maxLen := 0
 			if m.MediaType == MediaComic {
 				maxLen = len(m.ComicsList)
@@ -253,10 +304,20 @@ func (m Model) updateArchive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.ArchiveCursor++
 			}
 		case "k", "up":
+			m.ConfirmDelete = false
 			if m.ArchiveCursor > 0 {
 				m.ArchiveCursor--
 			}
+		case "d", "delete", "backspace":
+			m.ErrorMsg = ""
+			m.SuccessMsg = ""
+			if m.MediaType == MediaComic && len(m.ComicsList) > 0 && m.ArchiveCursor < len(m.ComicsList) {
+				m.ConfirmDelete = true
+			} else if m.MediaType == MediaAnime && len(m.AnimeList) > 0 && m.ArchiveCursor < len(m.AnimeList) {
+				m.ConfirmDelete = true
+			}
 		case "e", "enter":
+			m.ConfirmDelete = false
 			if m.MediaType == MediaComic {
 				if len(m.ComicsList) > 0 && m.ArchiveCursor < len(m.ComicsList) {
 					comic := m.ComicsList[m.ArchiveCursor]

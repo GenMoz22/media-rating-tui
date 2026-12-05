@@ -64,6 +64,7 @@ type Model struct {
 	Height        int
 	EditingID     int64 // Non-zero if we are updating an existing record
 	ArchiveCursor int   // Selected index in archive view
+	ConfirmDelete bool  // True when awaiting confirmation to delete the selected archive entry
 }
 
 // Init satisfies the tea.Model interface requirement.

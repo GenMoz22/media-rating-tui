@@ -152,3 +152,17 @@ func UpdateAnime(db *sql.DB, a *models.Anime) error {
 	)
 	return err
 }
+
+// DeleteComic removes an existing comic record from SQLite by ID.
+func DeleteComic(db *sql.DB, id int64) error {
+	query := `DELETE FROM comics WHERE id = ?`
+	_, err := db.Exec(query, id)
+	return err
+}
+
+// DeleteAnime removes an existing anime record from SQLite by ID.
+func DeleteAnime(db *sql.DB, id int64) error {
+	query := `DELETE FROM anime WHERE id = ?`
+	_, err := db.Exec(query, id)
+	return err
+}
