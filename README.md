@@ -8,7 +8,9 @@ Evaluated items are stored locally in an SQLite database.
 - **Multi-Media Rating Engine**: Weighted formulas for different media types.
 - **SQLite Storage**: Saves evaluations locally with metadata and calculated final scores.
 - **Archive & Editor**: Browse past records directly inside the TUI and update existing scores.
-- **Fast Block Navigation**: Quickly navigate through evaluation blocks using dedicated hotkeys.
+- **Multi-Pane UI**: Responsive panel layout (`Main`, `Side Top`, `Side Bottom`) that adapts dynamically to terminal dimensions and highlights the active pane.
+- **Guided Questionnaire & Live Benchmarks**: Side panels display guiding questions and evaluation criteria for the focused parameter alongside real-time score comparisons/archive snapshots from SQLite.
+- **Instant Submit & Validation Feedback**: Submit from any form field with `Enter`, with clear error/success banners and required-field highlighting (`*` / `[MISSING]`).
 - **YAML-Based Configuration System**: Full control over scoring scales (`Default`, `Decimal`, `Stars`) and custom block/section weighting profiles via `config.yaml`
 - **Charm Suite UI**: Powered by [Bubble Tea](https://github.com/charmbracelet/bubbletea) and styled with [Lip Gloss](https://github.com/charmbracelet/lipgloss).
 
@@ -43,19 +45,21 @@ The application automatically checks for a config.yaml file in the current worki
 ## Keybindings
 
 | Key | Context | Action |
-| :--- | :--- | :--- |
-| `m` | Dashboard | Toggle active media type|
+| --- | --- | --- |
+| `m` | Dashboard / Archive | Toggle active media type (`Comic` / `Anime`) |
 | `Enter` | Dashboard | Open evaluation questionnaire |
 | `s` | Dashboard | Open SQLite Archive & Record Editor |
-| `Tab` / `Down` | Form | Move to next input field |
-| `Shift+Tab` / `Up` | Form | Move to previous input field |
+| `Tab` / `Left` / `Right` / `h` / `l` | Dashboard / Archive | Cycle active pane |
+| `Tab` / `Down` | Form (Main pane) | Move to next input field (or cycle pane if in side pane) |
+| `Shift+Tab` / `Up` | Form (Main pane) | Move to previous input field (or step back across panes) |
 | `F1` / `F2` / `F3` | Form | Jump directly to evaluation category block |
-| `Enter` | Form (Last field) | Submit form and record entry into SQLite |
-| `j` / `k` | Archive | Move cursor Down / Up through stored entries |
-| `e` | Archive | Edit selected entry |
-| `d` | Archive | Delete selected entry (with confirmation) |
-| `?` | Global | Toggle Help Overlay |
-| `Esc` | Global | Return to Dashboard / Cancel current view |
+| `Alt+P` / `Ctrl+R` | Form | Cycle focus across Main, Guiding Questions, and Benchmark panes |
+| `Enter` | Form | Validate and submit form immediately from any field |
+| `j` / `k` or `Down` / `Up` | Archive | Move cursor Down / Up through stored entries |
+| `e` / `Enter` | Archive | Edit selected entry |
+| `d` / `Delete` / `Backspace` | Archive | Prompt confirmation (`y`/`n`) to delete selected entry |
+| `?` | Global | Toggle Help view |
+| `Esc` | Global | Cancel confirmation / Return to Dashboard |
 | `Ctrl+C` | Global | Quit application |
 
 
