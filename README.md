@@ -36,7 +36,7 @@ go build -o media-rating-tui main.go
 ./media-rating-tui
 ```
 ### Configuration
-The application automatically checks for a config.yaml file in the current working directory or creates a default one in `~/.media-rating-tui/config.yaml` upon initial startup.
+The application automatically checks for a config.yaml file in the current working directory or creates a default one in `$HOME/.local/share/Media Rating` upon initial startup.
 
 ---
 

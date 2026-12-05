@@ -16,6 +16,8 @@ ScoreTypeDecimal ScoreType = "Decimal" // (100 = 10)
 ScoreTypeStars   ScoreType = "Stars"   // (100 = 5)
 )
 
+const appFolderName = "Media Rating"
+
 // MediaConfig holds scoring settings and weights for a specific media category.
 type MediaConfig struct {
 	Score         string             `yaml:"score"`
@@ -91,13 +93,38 @@ func DefaultAppConfig() AppConfig {
 	}
 }
 
-// Load initializes and returns application configuration settings, checking the local directory and user home config path.
-func Load() (*Config, error) {
+// resolveAppDir returns the target application directory under XDG data home
+// (~/.local/share/Media Rating) and migrates legacy ~/.media-rating-tui if present.
+func resolveAppDir() string {
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		homeDir = "."
 	}
-	appDir := filepath.Join(homeDir, ".media-rating-tui")
+
+	baseDataDir := os.Getenv("XDG_DATA_HOME")
+	if baseDataDir == "" {
+		baseDataDir = filepath.Join(homeDir, ".local", "share")
+	}
+
+	targetDir := filepath.Join(baseDataDir, appFolderName)
+	legacyDir := filepath.Join(homeDir, ".media-rating-tui")
+
+	if _, err := os.Stat(targetDir); os.IsNotExist(err) {
+		if info, legacyErr := os.Stat(legacyDir); legacyErr == nil && info.IsDir() {
+			if parentErr := os.MkdirAll(filepath.Dir(targetDir), 0755); parentErr == nil {
+				if renameErr := os.Rename(legacyDir, targetDir); renameErr == nil {
+					return targetDir
+				}
+			}
+		}
+	}
+
+	return targetDir
+}
+
+// Load initializes and returns application configuration settings, checking the local directory and application data path.
+func Load() (*Config, error) {
+	appDir := resolveAppDir()
 	if err := os.MkdirAll(appDir, 0755); err != nil {
 		return &Config{
 			DBPath:     "media_ratings.db",
