@@ -9,25 +9,80 @@ import (
 
 	"media-rating-tui/internal/config"
 	"media-rating-tui/internal/db"
+	"media-rating-tui/internal/models"
 	"media-rating-tui/internal/ui"
 )
 
-func main() {
-	// Load application configuration settings and YAML config file
+// AppBootstrap holds the initialized runtime components shared with the TUI layer.
+type AppBootstrap struct {
+	Config      config.Config
+	Store       *db.Store
+	EngineState *models.EngineState
+}
+
+// Bootstrap loads YAML engines from the Engine directory, initializes SQLite,
+// ensures dynamic tables exist for every engine, and builds the shared EngineState.
+func Bootstrap() (*AppBootstrap, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		log.Fatalf("Failed to load configuration: %v", err)
+		return nil, fmt.Errorf("failed to load configuration: %w", err)
 	}
 
-	// Initialize database connection and run schema setup
 	database, err := db.InitDB(cfg.DBPath)
 	if err != nil {
-		log.Fatalf("Failed to initialize database: %v", err)
+		return nil, fmt.Errorf("failed to initialize database: %w", err)
 	}
-	defer database.Close()
 
-	// Instantiate primary Bubble Tea model passing both database and configuration
-	initialModel := ui.NewModel(database, *cfg)
+	store := db.NewStore(database)
+	engines, err := store.ReloadEngines()
+	if err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("failed to load and sync YAML engines: %w", err)
+	}
+
+	definitions := make([]models.EngineDefinition, 0, len(engines))
+	for _, eng := range engines {
+		tableName, err := db.SanitizeTableName(eng.Name)
+		if err != nil {
+			_ = database.Close()
+			return nil, fmt.Errorf("failed to resolve table name for engine %q: %w", eng.Name, err)
+		}
+
+		if _, err := store.EnsureEngineTable(eng); err != nil {
+			_ = database.Close()
+			return nil, fmt.Errorf("failed to ensure table %q for engine %q: %w", tableName, eng.Name, err)
+		}
+
+		def, err := models.NewEngineDefinition(eng, tableName)
+		if err != nil {
+			_ = database.Close()
+			return nil, fmt.Errorf("failed to build model for engine %q: %w", eng.Name, err)
+		}
+		definitions = append(definitions, def)
+	}
+
+	engineState, err := models.NewEngineState(definitions)
+	if err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("failed to initialize engine state: %w", err)
+	}
+
+	return &AppBootstrap{
+		Config:      *cfg,
+		Store:       store,
+		EngineState: engineState,
+	}, nil
+}
+
+func main() {
+	boot, err := Bootstrap()
+	if err != nil {
+		log.Fatalf("Startup error: %v", err)
+	}
+	defer boot.Store.DB.Close()
+
+	// Instantiate primary Bubble Tea model passing database, configuration, and engine state
+	initialModel := ui.NewModel(boot.Store.DB, boot.Config, boot.EngineState)
 
 	// Start the Bubble Tea program loop with alternate screen buffer enabled
 	p := tea.NewProgram(initialModel, tea.WithAltScreen())
