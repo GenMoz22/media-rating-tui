@@ -63,10 +63,10 @@ type FieldSpec struct {
 
 // GetScoreRange returns the minimum, maximum, and display hint string for a score scale.
 func GetScoreRange(scoreType config.ScoreType) (minVal, maxVal float64, labelHint string) {
-	switch scoreType {
-		case config.ScoreTypeDecimal:
+	switch strings.ToLower(strings.TrimSpace(string(scoreType))) {
+		case strings.ToLower(string(config.ScoreTypeDecimal)):
 			return 0.0, 10.0, "(0-10)"
-		case config.ScoreTypeStars:
+		case strings.ToLower(string(config.ScoreTypeStars)):
 			return 0.0, 5.0, "(0-5)"
 		default:
 			return 0.0, 100.0, "(0-100)"
@@ -208,34 +208,44 @@ func (m *Model) initInputs() {
 	for _, meta := range eng.AllMetadata() {
 		specs = append(specs, FieldSpec{
 			Kind:     FieldMetadata,
-			Key:      meta.Key,
-			Label:    meta.Label,
-			Required: meta.Required,
-			IsScore:  false,
-			Questions: []string{
-				fmt.Sprintf("Enter %s metadata for %s.", meta.Label, eng.Name),
-			},
+			Key:      strings.ToLower(strings.TrimSpace(meta.Key)),
+			       Label:    strings.TrimSpace(meta.Label),
+			       Required: meta.Required,
+			       IsScore:  false,
+			       Questions: []string{
+				       fmt.Sprintf("Enter %s metadata for %s.", strings.TrimSpace(meta.Label), eng.Name),
+			       },
 		})
 	}
 
 	for bIdx, block := range eng.Blocks {
 		for _, sec := range block.Sections {
-			qs := append([]string(nil), sec.Questions...)
+			var qs []string
+			for _, q := range sec.Questions {
+				cleaned := strings.TrimSpace(q)
+				if cleaned != "" {
+					qs = append(qs, cleaned)
+				}
+			}
 			if len(qs) == 0 {
-				qs = []string{fmt.Sprintf("Evaluate %s within %s.", sec.Name, block.Name)}
+				qs = []string{fmt.Sprintf("Evaluate %s within %s.", strings.TrimSpace(sec.Name), strings.TrimSpace(block.Name))}
+			}
+			secKey := strings.ToLower(strings.TrimSpace(sec.ID))
+			if sanitized, err := db.SanitizeIdentifier(sec.ID); err == nil && sanitized != "" {
+				secKey = sanitized
 			}
 			specs = append(specs, FieldSpec{
 				Kind:          FieldScore,
-				Key:           strings.ToLower(strings.TrimSpace(sec.ID)),
-				       Label:         sec.Name,
+				Key:           secKey,
+				Label:         strings.TrimSpace(sec.Name),
 				       Required:      true,
 				       IsScore:       true,
 				       BlockIndex:    bIdx,
 				       BlockID:       block.ID,
-				       BlockName:     block.Name,
+				       BlockName:     strings.TrimSpace(block.Name),
 				       BlockWeight:   block.Weight,
 				       SectionID:     sec.ID,
-				       SectionName:   sec.Name,
+				       SectionName:   strings.TrimSpace(sec.Name),
 				       SectionWeight: sec.Weight,
 				       Questions:     qs,
 			})
@@ -248,6 +258,7 @@ func (m *Model) initInputs() {
 
 	for i, spec := range specs {
 		t := textinput.New()
+		t.Prompt = ""
 		reqMarker := ""
 		if spec.Required {
 			reqMarker = " *"
@@ -273,15 +284,15 @@ func (m *Model) initInputs() {
 // formInputWidth computes a responsive textinput width based on current terminal width.
 func (m Model) formInputWidth() int {
 	if m.Width <= 0 {
-		return 34
+		return 28
 	}
 	mainW := m.mainPaneWidth(m.Width)
-	w := mainW - 14
-	if w < 18 {
-		return 18
+	w := mainW - 22
+	if w < 14 {
+		return 14
 	}
-	if w > 54 {
-		return 54
+	if w > 38 {
+		return 38
 	}
 	return w
 }
@@ -294,15 +305,25 @@ func (m *Model) resizeInputs() {
 	}
 }
 
-// loadRecordInputs populates dynamic inputs from an existing EngineRecord for editing.
+// loadRecordInputs populates dynamic inputs from an existing EngineRecord for editing,
+// scaling scores from the canonical 0-100 DB representation to the active engine scale.
 func (m *Model) loadRecordInputs(rec db.EngineRecord) {
+	eng := m.activeEngine()
 	metaLookup := make(map[string]any, len(rec.Metadata))
 	for k, v := range rec.Metadata {
-		metaLookup[strings.ToLower(strings.TrimSpace(k))] = v
+		cleanK := strings.ToLower(strings.TrimSpace(k))
+		if sanitized, err := db.SanitizeIdentifier(k); err == nil && sanitized != "" {
+			cleanK = sanitized
+		}
+		metaLookup[cleanK] = v
 	}
 	scoreLookup := make(map[string]float64, len(rec.Scores))
 	for k, v := range rec.Scores {
-		scoreLookup[strings.ToLower(strings.TrimSpace(k))] = v
+		cleanK := strings.ToLower(strings.TrimSpace(k))
+		if sanitized, err := db.SanitizeIdentifier(k); err == nil && sanitized != "" {
+			cleanK = sanitized
+		}
+		scoreLookup[cleanK] = v
 	}
 
 	for i, spec := range m.FieldSpecs {
@@ -310,24 +331,31 @@ func (m *Model) loadRecordInputs(rec db.EngineRecord) {
 			break
 		}
 		if spec.Kind == FieldMetadata {
-			if val, ok := metaLookup[spec.Key]; ok && val != nil {
+			val, ok := metaLookup[spec.Key]
+			if !ok || val == nil {
+				if rawVal, rawOK := rec.Metadata[spec.Key]; rawOK && rawVal != nil {
+					val = rawVal
+					ok = true
+				}
+			}
+			if ok && val != nil {
 				switch typed := val.(type) {
 					case string:
 						m.Inputs[i].SetValue(typed)
 					case int:
-						if typed > 0 {
+						if typed != 0 {
 							m.Inputs[i].SetValue(strconv.Itoa(typed))
 						} else {
 							m.Inputs[i].SetValue("")
 						}
 					case int64:
-						if typed > 0 {
+						if typed != 0 {
 							m.Inputs[i].SetValue(strconv.FormatInt(typed, 10))
 						} else {
 							m.Inputs[i].SetValue("")
 						}
 					case float64:
-						if typed > 0 {
+						if typed != 0 {
 							m.Inputs[i].SetValue(strconv.FormatFloat(typed, 'f', -1, 64))
 						} else {
 							m.Inputs[i].SetValue("")
@@ -337,10 +365,41 @@ func (m *Model) loadRecordInputs(rec db.EngineRecord) {
 				}
 			}
 		} else if spec.Kind == FieldScore {
-			val := scoreLookup[spec.Key]
-			m.Inputs[i].SetValue(fmt.Sprintf("%.1f", val))
+			raw100, ok := scoreLookup[spec.Key]
+			if !ok {
+				if secKey, err := db.SanitizeIdentifier(spec.SectionID); err == nil {
+					raw100 = scoreLookup[secKey]
+				}
+			}
+			scaled := db.ScaleScoreFrom100(raw100, eng.ScoreType)
+			m.Inputs[i].SetValue(formatInputScore(scaled, eng.ScoreType))
 		}
 	}
+}
+
+func formatInputScore(val float64, scoreType config.ScoreType) string {
+	switch strings.ToLower(strings.TrimSpace(string(scoreType))) {
+		case strings.ToLower(string(config.ScoreTypeDefault)):
+			if math.Abs(val-math.Round(val)) < 1e-6 {
+				return fmt.Sprintf("%.0f", math.Round(val))
+			}
+			return fmt.Sprintf("%.1f", val)
+		default:
+			if math.Abs(val-math.Round(val)) < 1e-6 {
+				return fmt.Sprintf("%.0f", math.Round(val))
+			}
+			return fmt.Sprintf("%.1f", val)
+	}
+}
+
+// metadataStartIndex returns the first FieldSpec index belonging to metadata fields.
+func (m Model) metadataStartIndex() int {
+	for i, spec := range m.FieldSpecs {
+		if spec.Kind == FieldMetadata {
+			return i
+		}
+	}
+	return 0
 }
 
 // blockStartIndex returns the first FieldSpec index belonging to questionnaire block blockIdx.
@@ -378,12 +437,11 @@ func (m Model) missingIndexSet() ([]int, map[int]bool) {
 }
 
 func (m Model) collectMissingRequiredIndexSet() ([]int, map[int]bool) {
-	indices, labels := m.collectMissingRequiredIndices()
+	indices, _ := m.collectMissingRequiredIndices()
 	set := make(map[int]bool, len(indices))
 	for _, idx := range indices {
 		set[idx] = true
 	}
-	_ = labels
 	return indices, set
 }
 
@@ -402,10 +460,32 @@ func (m Model) collectMissingRequiredIndices() ([]int, []string) {
 	return indices, labels
 }
 
-// estimateLiveScore evaluates currently entered numeric scores via the engine calculator.
+// computeFinalScore100 evaluates scores given in the engine's configured scale
+// and returns the final score normalized onto the canonical 0-100 scale.
+func (m Model) computeFinalScore100(configuredScores map[string]float64) (float64, error) {
+	eng := m.activeEngine()
+	cfg := eng.ToEngineConfig()
+	res, err := calculator.EvaluateEngine(cfg, configuredScores)
+	if err != nil {
+		return 0, err
+	}
+	// EvaluateEngine produces a normalized 0-10 summary score; convert to 0-100.
+	score100 := res.FinalScore10 * 10.0
+	if score100 < 0.0 {
+		return 0.0, nil
+	}
+	if score100 > 100.0 {
+		return 100.0, nil
+	}
+	return math.Round(score100*100.0) / 100.0, nil
+}
+
+// estimateLiveScore evaluates currently entered numeric scores (in the engine's configured scale)
+// and returns the live score normalized on a 0-100 scale.
 func (m Model) estimateLiveScore() (float64, bool) {
 	eng := m.activeEngine()
-	rawScores := make(map[string]float64)
+	minVal, maxVal, _ := GetScoreRange(eng.ScoreType)
+	configuredScores := make(map[string]float64)
 	validCount := 0
 
 	for i, spec := range m.FieldSpecs {
@@ -417,31 +497,36 @@ func (m Model) estimateLiveScore() (float64, bool) {
 			continue
 		}
 		v, err := strconv.ParseFloat(rawStr, 64)
-		if err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
-			rawScores[spec.SectionID] = v
-			validCount++
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < minVal || v > maxVal {
+			continue
 		}
+		configuredScores[spec.SectionID] = v
+		validCount++
 	}
 
 	if validCount == 0 {
 		return 0, false
 	}
 
-	res, err := calculator.EvaluateEngine(eng.ToEngineConfig(), rawScores)
+	score100, err := m.computeFinalScore100(configuredScores)
 	if err != nil {
 		return 0, false
 	}
-	return res.FinalScore10, true
+	return score100, true
 }
 
-// findSimilarRecords returns records from the active engine ordered by closeness to targetScore.
-func (m Model) findSimilarRecords(targetScore float64, limit int) []SimilarTitle {
+// findSimilarRecords returns records from the active engine ordered by closeness to targetScore100.
+// Returned SimilarTitle items have Score and Diff adapted to the active engine's scale.
+func (m Model) findSimilarRecords(targetScore100 float64, limit int) []SimilarTitle {
 	if limit <= 0 {
 		limit = 5
 	}
 	if len(m.Records) == 0 {
 		return nil
 	}
+
+	eng := m.activeEngine()
+	scaledTarget := db.ScaleScoreFrom100(targetScore100, eng.ScoreType)
 
 	items := make([]SimilarTitle, 0, len(m.Records))
 	for _, rec := range m.Records {
@@ -450,11 +535,12 @@ func (m Model) findSimilarRecords(targetScore float64, limit int) []SimilarTitle
 		}
 		title := extractRecordTitle(rec)
 		year := extractRecordYear(rec)
+		scaledRecScore := db.ScaleScoreFrom100(rec.FinalScore, eng.ScoreType)
 		items = append(items, SimilarTitle{
 			Title: title,
 			Year:  year,
-			Score: rec.FinalScore,
-			Diff:  math.Abs(rec.FinalScore - targetScore),
+			Score: scaledRecScore,
+			Diff:  math.Abs(scaledRecScore - scaledTarget),
 		})
 	}
 

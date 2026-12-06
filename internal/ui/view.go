@@ -8,6 +8,7 @@ import (
 
 	"media-rating-tui/internal/calculator"
 	"media-rating-tui/internal/config"
+	"media-rating-tui/internal/db"
 )
 
 // View satisfies the tea.Model interface.
@@ -63,16 +64,16 @@ func renderDashboardView(m Model) string {
 	var topContent strings.Builder
 	topContent.WriteString(SubtitleStyle.Render("ENGINE BENCHMARK STATS") + "\n\n")
 	count := len(m.Records)
-	var avgScore, minScore, maxScore float64
+	var avgScore100, minScore100, maxScore100 float64
 	if m.Stats != nil {
 		count = m.Stats.TotalCount
-		avgScore = m.Stats.AvgScore
-		minScore = m.Stats.MinScore
-		maxScore = m.Stats.MaxScore
+		avgScore100 = m.Stats.AvgScore
+		minScore100 = m.Stats.MinScore
+		maxScore100 = m.Stats.MaxScore
 	}
 	topContent.WriteString(fmt.Sprintf("Entries: %d\n", count))
-	topContent.WriteString(fmt.Sprintf("Average: %s\n", formatScoreForEngine(avgScore, eng.ScoreType)))
-	topContent.WriteString(fmt.Sprintf("Min/Max: %.2f / %.2f\n", minScore, maxScore))
+	topContent.WriteString(fmt.Sprintf("Average: %s\n", formatScore100ForEngine(avgScore100, eng.ScoreType)))
+	topContent.WriteString(fmt.Sprintf("Min/Max: %.2f / %.2f\n", db.ScaleScoreFrom100(minScore100, eng.ScoreType), db.ScaleScoreFrom100(maxScore100, eng.ScoreType)))
 	sideTopPanel := m.stylePane(PaneSideTop, sideW, sideTopH).Render(strings.TrimRight(topContent.String(), "\n"))
 
 	var bottomContent strings.Builder
@@ -82,7 +83,8 @@ func renderDashboardView(m Model) string {
 	} else {
 		for i := 0; i < len(m.Records) && i < 5; i++ {
 			rec := m.Records[i]
-			line := fmt.Sprintf("%-16s %5.2f", truncate(extractRecordTitle(rec), 16), rec.FinalScore)
+			scaled := db.ScaleScoreFrom100(rec.FinalScore, eng.ScoreType)
+			line := fmt.Sprintf("%-16s %5.2f", truncate(extractRecordTitle(rec), 16), scaled)
 			bottomContent.WriteString(truncate(line, sideW-4) + "\n")
 		}
 	}
@@ -110,20 +112,17 @@ func renderEngineForm(m Model) string {
 	}
 	mainContent.WriteString(SubtitleStyle.Render(fmt.Sprintf("%s QUESTIONNAIRE [%s]  Scale: %s %s  (* = Required)", strings.ToUpper(eng.Name), modeTag, eng.ScoreType, scoreHint)) + "\n")
 
-	liveScore, hasLiveScore := m.estimateLiveScore()
+	liveScore100, hasLiveScore := m.estimateLiveScore()
 	if hasLiveScore {
-		mainContent.WriteString(fmt.Sprintf("Live Weighted Score: %s\n", ScoreBadgeStyle.Render(formatScoreForEngine(liveScore, eng.ScoreType))))
+		mainContent.WriteString(fmt.Sprintf("Live Weighted Score: %s\n", ScoreBadgeStyle.Render(formatScore100ForEngine(liveScore100, eng.ScoreType))))
 	} else {
 		mainContent.WriteString("Live Weighted Score: -- (enter scores to preview)\n")
 	}
 	mainContent.WriteString("\n")
 
-	innerFieldW := mainW - 8
-	if innerFieldW < 18 {
-		innerFieldW = 18
-	}
+	innerFieldW := maxInt(18, mainW-6)
 
-	// 1. Dynamic Metadata group
+	// 1. Dynamic Metadata group ([F1])
 	var metaIndices []int
 	for i, spec := range m.FieldSpecs {
 		if spec.Kind == FieldMetadata {
@@ -138,13 +137,13 @@ func renderEngineForm(m Model) string {
 		mainContent.WriteString("\n")
 	}
 
-	// 2. Dynamic Questionnaire Blocks and Sections
+	// 2. Dynamic Questionnaire Blocks and Sections ([F2]-[F4] for first 3 blocks)
 	for bIdx, block := range eng.Blocks {
 		fKey := ""
 		if bIdx < 3 {
-			fKey = fmt.Sprintf("[F%d] ", bIdx+1)
+			fKey = fmt.Sprintf("[F%d] ", bIdx+2)
 		}
-		blockHeader := fmt.Sprintf("%sBLOCK %d: %s (w=%.1f)", fKey, bIdx+1, strings.ToUpper(block.Name), block.Weight)
+		blockHeader := fmt.Sprintf("%sBLOCK %d: %s (w=%.1f)", fKey, bIdx+1, strings.ToUpper(strings.TrimSpace(block.Name)), block.Weight)
 		mainContent.WriteString(SubtitleStyle.Render(truncate(blockHeader, innerFieldW)) + "\n")
 
 		for i, spec := range m.FieldSpecs {
@@ -157,9 +156,10 @@ func renderEngineForm(m Model) string {
 
 	mainPanel := m.stylePane(PaneMain, mainW, paneH).Render(strings.TrimRight(mainContent.String(), "\n"))
 
-	// Side Top Pane: Dynamic guiding questions for active block/section/field
+	// Side Top Pane: Dynamic guiding questions for active field/section/block
 	var guideContent strings.Builder
 	guideContent.WriteString(SubtitleStyle.Render("GUIDING QUESTIONS") + "\n\n")
+	guideInnerW := maxInt(12, sideW-4)
 	if m.FocusIndex >= 0 && m.FocusIndex < len(m.FieldSpecs) {
 		spec := m.FieldSpecs[m.FocusIndex]
 		guideContent.WriteString(fmt.Sprintf("Field: %s\n", lipgloss.NewStyle().Bold(true).Foreground(ColorPrimary).Render(spec.Label)))
@@ -168,12 +168,16 @@ func renderEngineForm(m Model) string {
 			guideContent.WriteString(fmt.Sprintf("Section: %s (w=%.1f)\n", spec.SectionName, spec.SectionWeight))
 		}
 		if spec.Required {
-			guideContent.WriteString(RequiredBadgeStyle.Render("Status: Required\n\n"))
+			guideContent.WriteString(RequiredBadgeStyle.Render("Status: Required") + "\n\n")
 		} else {
 			guideContent.WriteString("Status: Optional\n\n")
 		}
 		for _, q := range spec.Questions {
-			guideContent.WriteString(" - " + wrapText(q, sideW-6) + "\n")
+			cleanQ := strings.TrimSpace(q)
+			if cleanQ == "" {
+				continue
+			}
+			guideContent.WriteString(renderBulletQuestion(cleanQ, guideInnerW) + "\n")
 		}
 	}
 	sideTopPanel := m.stylePane(PaneSideTop, sideW, sideTopH).Render(strings.TrimRight(guideContent.String(), "\n"))
@@ -181,20 +185,20 @@ func renderEngineForm(m Model) string {
 	// Side Bottom Pane: Score benchmark & engine scale statistics
 	var simContent strings.Builder
 	simContent.WriteString(SubtitleStyle.Render(fmt.Sprintf("%s BENCHMARK (%s)", strings.ToUpper(eng.Name), eng.ScoreType)) + "\n\n")
-	benchmarkScore := liveScore
+	benchmarkScore100 := liveScore100
 	if !hasLiveScore {
-		benchmarkScore = 0
+		benchmarkScore100 = 0
 		simContent.WriteString("No scores entered yet (baseline 0.00).\n")
 	} else {
-		simContent.WriteString(fmt.Sprintf("Current score: %s\n", formatScoreForEngine(benchmarkScore, eng.ScoreType)))
+		simContent.WriteString(fmt.Sprintf("Current score: %s\n", formatScore100ForEngine(benchmarkScore100, eng.ScoreType)))
 	}
 	if m.Stats != nil && m.Stats.TotalCount > 0 {
-		simContent.WriteString(fmt.Sprintf("DB Avg: %.2f | Count: %d\n\n", m.Stats.AvgScore, m.Stats.TotalCount))
+		simContent.WriteString(fmt.Sprintf("DB Avg: %.2f | Count: %d\n\n", db.ScaleScoreFrom100(m.Stats.AvgScore, eng.ScoreType), m.Stats.TotalCount))
 	} else {
 		simContent.WriteString("\n")
 	}
 
-	similar := m.findSimilarRecords(benchmarkScore, 5)
+	similar := m.findSimilarRecords(benchmarkScore100, 5)
 	if len(similar) == 0 {
 		simContent.WriteString(fmt.Sprintf("No %s records in SQLite yet.", eng.Name))
 	} else {
@@ -208,8 +212,27 @@ func renderEngineForm(m Model) string {
 	sideColumn := lipgloss.JoinVertical(lipgloss.Left, sideTopPanel, sideBottomPanel)
 	body := lipgloss.JoinHorizontal(lipgloss.Top, mainPanel, sideColumn)
 
-	helpText := "[Tab/Up/Down] Field | [F1-F3] Block | [Alt+P] Pane | [Enter] Submit | [Esc] Cancel"
+	helpText := "[Tab/Up/Down] Field | [F1] Meta [F2-F4] Block | [Alt+P] Pane | [Enter] Submit | [Esc] Cancel"
 	return m.composeScreen(fmt.Sprintf("MEDIA RATING TUI // %s QUESTIONNAIRE", strings.ToUpper(eng.Name)), body, helpText)
+}
+
+func renderBulletQuestion(question string, maxWidth int) string {
+	const firstPrefix = "  - "
+	const contPrefix = "    "
+
+	availFirst := maxInt(8, maxWidth-lipgloss.Width(firstPrefix))
+	availCont := maxInt(8, maxWidth-lipgloss.Width(contPrefix))
+
+	wrapped := wrapTextToWidth(question, availFirst, availCont)
+	lines := strings.Split(wrapped, "\n")
+	for i, line := range lines {
+		if i == 0 {
+			lines[i] = firstPrefix + line
+		} else {
+			lines[i] = contPrefix + line
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func renderFormInputLine(m Model, idx, innerFieldW int, isMissing bool) string {
@@ -231,14 +254,30 @@ func renderFormInputLine(m Model, idx, innerFieldW int, isMissing bool) string {
 		}
 	}
 
-	line := prefix + m.Inputs[idx].View() + reqTag
+	label := ""
+	if idx < len(m.FieldSpecs) {
+		label = m.FieldSpecs[idx].Label
+	}
+
+	// Render a compact inline field row: indicator + label + input box + status marker.
+	labelColW := maxInt(10, minInt(22, innerFieldW/3))
+	labelText := fmt.Sprintf("%-*s ", labelColW, truncate(label, labelColW))
+	inputView := m.Inputs[idx].View()
+
+	rawLine := prefix + labelText + inputView + reqTag
+	styledLine := rawLine
 	if isMissing {
-		return MissingFieldStyle.Render(truncate(line, innerFieldW)) + "\n"
+		styledLine = MissingFieldStyle.Render(rawLine)
+	} else if isFocused {
+		styledLine = SelectedItemStyle.Render(rawLine)
+	} else {
+		styledLine = ItemStyle.Render(rawLine)
 	}
-	if isFocused {
-		return SelectedItemStyle.Render(truncate(line, innerFieldW)) + "\n"
+
+	if lipgloss.Width(styledLine) > innerFieldW {
+		styledLine = lipgloss.NewStyle().MaxWidth(innerFieldW).Render(styledLine)
 	}
-	return ItemStyle.Render(truncate(line, innerFieldW)) + "\n"
+	return styledLine + "\n"
 }
 
 func renderArchiveView(m Model) string {
@@ -261,7 +300,8 @@ func renderArchiveView(m Model) string {
 		for i, rec := range m.Records {
 			title := extractRecordTitle(rec)
 			year := extractRecordYear(rec)
-			line := fmt.Sprintf("%-26s %-8d %7.2f", truncate(title, 26), year, rec.FinalScore)
+			scaled := db.ScaleScoreFrom100(rec.FinalScore, eng.ScoreType)
+			line := fmt.Sprintf("%-26s %-8d %7.2f", truncate(title, 26), year, scaled)
 			if i == m.ArchiveCursor {
 				mainContent.WriteString(SelectedItemStyle.Render("> "+truncate(line, mainW-6)) + "\n")
 			} else {
@@ -290,7 +330,7 @@ func renderArchiveView(m Model) string {
 				b.WriteString(fmt.Sprintf("%s: %v\n", meta.Label, val))
 			}
 		}
-		b.WriteString(fmt.Sprintf("Final Score: %s\n", formatScoreForEngine(rec.FinalScore, eng.ScoreType)))
+		b.WriteString(fmt.Sprintf("Final Score: %s\n", formatScore100ForEngine(rec.FinalScore, eng.ScoreType)))
 		detailContent.WriteString(wrapText(strings.TrimRight(b.String(), "\n"), sideW-4))
 	} else {
 		detailContent.WriteString("Select a record to inspect details.")
@@ -320,7 +360,8 @@ func renderHelpView(m Model) string {
 	var mainContent strings.Builder
 	mainContent.WriteString(SubtitleStyle.Render("KEYBINDINGS REFERENCE") + "\n\n")
 	mainContent.WriteString("  Tab / Up / Down : Navigate form fields or cycle panes\n")
-	mainContent.WriteString("  F1 / F2 / F3    : Jump directly to evaluation block\n")
+	mainContent.WriteString("  F1              : Jump to Metadata fields\n")
+	mainContent.WriteString("  F2 / F3 / F4    : Jump directly to evaluation block 1-3\n")
 	mainContent.WriteString("  Alt+P           : Focus Main / Guiding / Benchmark pane\n")
 	mainContent.WriteString("  Enter           : Submit questionnaire immediately\n")
 	mainContent.WriteString("  m               : Cycle active YAML engine\n")
@@ -338,14 +379,15 @@ func renderHelpView(m Model) string {
 	return m.composeScreen("MEDIA RATING TUI // HELP", body, "[Esc] or [?] Close Help")
 }
 
-func formatScoreForEngine(score float64, scoreType config.ScoreType) string {
-	switch strings.ToLower(string(scoreType)) {
+func formatScore100ForEngine(score100 float64, scoreType config.ScoreType) string {
+	scaled := db.ScaleScoreFrom100(score100, scoreType)
+	switch strings.ToLower(strings.TrimSpace(string(scoreType))) {
 		case "decimal":
-			return calculator.FormatScore(score, "Decimal")
+			return calculator.FormatScore(scaled, "Decimal")
 		case "stars":
-			return calculator.FormatScore(score/2.0, "Stars")
+			return calculator.FormatScore(scaled, "Stars")
 		default:
-			return fmt.Sprintf("%.2f/10", score)
+			return fmt.Sprintf("%.2f/100", scaled)
 	}
 }
 
@@ -465,9 +507,17 @@ func truncate(s string, max int) string {
 }
 
 func wrapText(s string, width int) string {
-	if width <= 8 {
-		return s
+	return wrapTextToWidth(s, width, width)
+}
+
+func wrapTextToWidth(s string, firstLineWidth, nextLineWidth int) string {
+	if firstLineWidth <= 6 {
+		return strings.TrimSpace(s)
 	}
+	if nextLineWidth <= 6 {
+		nextLineWidth = firstLineWidth
+	}
+
 	paragraphs := strings.Split(s, "\n")
 	out := make([]string, 0, len(paragraphs))
 	for _, p := range paragraphs {
@@ -476,13 +526,16 @@ func wrapText(s string, width int) string {
 			out = append(out, "")
 			continue
 		}
+		limit := firstLineWidth
 		line := words[0]
 		for _, w := range words[1:] {
-			if len([]rune(line+" "+w)) <= width {
-				line += " " + w
+			candidate := line + " " + w
+			if lipgloss.Width(candidate) <= limit {
+				line = candidate
 			} else {
 				out = append(out, line)
 				line = w
+				limit = nextLineWidth
 			}
 		}
 		out = append(out, line)
@@ -492,6 +545,13 @@ func wrapText(s string, width int) string {
 
 func maxInt(a, b int) int {
 	if a > b {
+		return a
+	}
+	return b
+}
+
+func minInt(a, b int) int {
+	if a < b {
 		return a
 	}
 	return b

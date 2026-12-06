@@ -1,0 +1,49 @@
+name: Books
+score: Stars
+metadata:
+  required:
+    - Title
+  optional:
+    - Author
+    - Publisher
+    - Pages
+    - Year
+questionnaire:
+  blocks:
+    - id: prose_craft
+      name: Prose & Voice
+      weight: 1.5
+      sections:
+        - id: score_writing_style
+          name: Prose & Style
+          weight: 1.5
+          questions:
+            - Is the writing clear, evocative, and suited to the book's tone and genre?
+        - id: score_pacing
+          name: Structure & Pacing
+          weight: 1.0
+          questions:
+            - Do chapters and transitions maintain momentum without dragging or rushing?
+    - id: depth_world
+      name: Ideas, World & Characters
+      weight: 1.5
+      sections:
+        - id: score_concepts
+          name: Core Concepts & World
+          weight: 1.0
+          questions:
+            - Are the central ideas, arguments, or worldbuilding details thorough and compelling?
+        - id: score_cast_depth
+          name: Characters & Depth
+          weight: 1.0
+          questions:
+            - Do characters or case studies feel nuanced, credible, and thoughtfully developed?
+    - id: takeaway
+      name: Resonance & Readability
+      weight: 1.0
+      sections:
+        - id: score_resonance
+          name: Emotional & Intellectual Takeaway
+          weight: 1.0
+          questions:
+            - How strongly does the book reward the reader's time and prompt reflection?

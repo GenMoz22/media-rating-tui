@@ -1,0 +1,49 @@
+name: Games
+score: Default
+metadata:
+  required:
+    - Title
+  optional:
+    - Developer
+    - Publisher
+    - Platform
+    - Year
+questionnaire:
+  blocks:
+    - id: gameplay_loop
+      name: Gameplay & Feel
+      weight: 2.5
+      sections:
+        - id: score_mechanics
+          name: Core Mechanics & Controls
+          weight: 1.5
+          questions:
+            - Are controls responsive, intuitive, and satisfying in moment-to-moment play?
+        - id: score_game_design
+          name: Level Design & Progression
+          weight: 1.0
+          questions:
+            - Does difficulty curve, progression, and level layout keep gameplay engaging?
+    - id: world_art
+      name: World, Narrative & Art
+      weight: 1.0
+      sections:
+        - id: score_game_world
+          name: Story & World
+          weight: 1.0
+          questions:
+            - Does the setting and narrative enhance motivation without getting in the way?
+        - id: score_game_av
+          name: Art Direction & Audio
+          weight: 1.0
+          questions:
+            - How cohesive are visual style, UI clarity, and audio/music cues?
+    - id: technical_polish
+      name: Performance & Polish
+      weight: 1.0
+      sections:
+        - id: score_performance
+          name: Stability & Performance
+          weight: 1.0
+          questions:
+            - Is frame pacing, stability, and bug-free execution solid throughout play?

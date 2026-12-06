@@ -4,10 +4,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"media-rating-tui/internal/config"
-	"media-rating-tui/internal/models"
 )
 
 func (s *Store) resolveSchema(cfg config.EngineConfig) (*EngineSchema, error) {
@@ -44,7 +44,57 @@ func validateRequiredMetadata(schema *EngineSchema, meta map[string]any) error {
 	return nil
 }
 
-// InsertEngineRecord inserts a dynamic evaluation record into the engine's SQLite table.
+// scoreBoundsForType returns the native numeric range for a configured score type.
+func scoreBoundsForType(scoreType config.ScoreType) (minVal, maxVal float64) {
+	switch strings.ToLower(strings.TrimSpace(string(scoreType))) {
+		case strings.ToLower(string(config.ScoreTypeDecimal)):
+			return 0.0, 10.0
+		case strings.ToLower(string(config.ScoreTypeStars)):
+			return 0.0, 5.0
+		default:
+			return 0.0, 100.0
+	}
+}
+
+// NormalizeScoreTo100 converts a score from the engine's configured scale into the canonical 0-100 scale.
+func NormalizeScoreTo100(val float64, scoreType config.ScoreType) float64 {
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		return 0.0
+	}
+	minVal, maxVal := scoreBoundsForType(scoreType)
+	if maxVal <= minVal {
+		return clamp100(val)
+	}
+	pct := ((val - minVal) / (maxVal - minVal)) * 100.0
+	return clamp100(pct)
+}
+
+// ScaleScoreFrom100 converts a canonical 0-100 score into the engine's configured scale.
+func ScaleScoreFrom100(score100 float64, scoreType config.ScoreType) float64 {
+	if math.IsNaN(score100) || math.IsInf(score100, 0) {
+		return 0.0
+	}
+	clamped100 := clamp100(score100)
+	minVal, maxVal := scoreBoundsForType(scoreType)
+	if maxVal <= minVal {
+		return clamped100
+	}
+	scaled := minVal + (clamped100/100.0)*(maxVal-minVal)
+	return math.Round(scaled*100.0) / 100.0
+}
+
+func clamp100(v float64) float64 {
+	if v < 0.0 {
+		return 0.0
+	}
+	if v > 100.0 {
+		return 100.0
+	}
+	return math.Round(v*100.0) / 100.0
+}
+
+// InsertEngineRecord inserts a dynamic evaluation record into the engine's SQLite table,
+// persisting all category scores and final_score normalized on a 0-100 scale.
 func (s *Store) InsertEngineRecord(cfg config.EngineConfig, rec *EngineRecord) error {
 	if s == nil || s.DB == nil {
 		return errors.New("database store is not initialized")
@@ -100,12 +150,12 @@ func (s *Store) InsertEngineRecord(cfg config.EngineConfig, rec *EngineRecord) e
 		}
 		cols = append(cols, qCol)
 		placeholders = append(placeholders, "?")
-		args = append(args, scoreMap[col])
+		args = append(args, clamp100(scoreMap[col]))
 	}
 
 	cols = append(cols, `"final_score"`)
 	placeholders = append(placeholders, "?")
-	args = append(args, rec.FinalScore)
+	args = append(args, clamp100(rec.FinalScore))
 
 	query := fmt.Sprintf(
 		"INSERT INTO %s (%s) VALUES (%s)",
@@ -128,6 +178,7 @@ func (s *Store) InsertEngineRecord(cfg config.EngineConfig, rec *EngineRecord) e
 }
 
 // GetAllEngineRecords retrieves all records for an engine ordered by creation timestamp descending.
+// Scores in SQLite are stored on a 0-100 scale and returned directly for caller scale adaptation.
 func (s *Store) GetAllEngineRecords(cfg config.EngineConfig) ([]EngineRecord, error) {
 	if s == nil || s.DB == nil {
 		return nil, errors.New("database store is not initialized")
@@ -233,7 +284,7 @@ func (s *Store) GetAllEngineRecords(cfg config.EngineConfig) ([]EngineRecord, er
 	return records, nil
 }
 
-// GetEngineRecordsByScoreRange fetches records ordered by closeness to targetScore.
+// GetEngineRecordsByScoreRange fetches records ordered by closeness to targetScore (on 0-100 scale).
 func (s *Store) GetEngineRecordsByScoreRange(cfg config.EngineConfig, targetScore float64, limit int) ([]EngineRecord, error) {
 	if s == nil || s.DB == nil {
 		return nil, errors.New("database store is not initialized")
@@ -323,7 +374,8 @@ func (s *Store) GetEngineRecordsByScoreRange(cfg config.EngineConfig, targetScor
 	return records, nil
 }
 
-// UpdateEngineRecord updates an existing record by ID in the engine's SQLite table.
+// UpdateEngineRecord updates an existing record by ID in the engine's SQLite table,
+// storing scores and final_score normalized on a 0-100 scale.
 func (s *Store) UpdateEngineRecord(cfg config.EngineConfig, rec *EngineRecord) error {
 	if s == nil || s.DB == nil {
 		return errors.New("database store is not initialized")
@@ -376,11 +428,11 @@ func (s *Store) UpdateEngineRecord(cfg config.EngineConfig, rec *EngineRecord) e
 			return err
 		}
 		assignments = append(assignments, fmt.Sprintf("%s = ?", qCol))
-		args = append(args, scoreMap[col])
+		args = append(args, clamp100(scoreMap[col]))
 	}
 
 	assignments = append(assignments, `"final_score" = ?`)
-	args = append(args, rec.FinalScore, rec.ID)
+	args = append(args, clamp100(rec.FinalScore), rec.ID)
 
 	query := fmt.Sprintf(
 		"UPDATE %s SET %s WHERE id = ?",
@@ -434,7 +486,7 @@ func (s *Store) DeleteEngineRecord(cfg config.EngineConfig, id int64) error {
 	return nil
 }
 
-// GetEngineStats computes aggregate count and min/avg/max final_score statistics for an engine.
+// GetEngineStats computes aggregate count and min/avg/max final_score statistics (on 0-100 scale) for an engine.
 func (s *Store) GetEngineStats(cfg config.EngineConfig) (*EngineStats, error) {
 	if s == nil || s.DB == nil {
 		return nil, errors.New("database store is not initialized")
@@ -464,166 +516,4 @@ func (s *Store) GetEngineStats(cfg config.EngineConfig) (*EngineStats, error) {
 	}
 
 	return &stats, nil
-}
-
-// InsertComic persists a comic record into the SQLite database.
-func InsertComic(db *sql.DB, c *models.Comic) error {
-	query := `INSERT INTO comics (title, author, artist, publisher, year, score_plot, score_worldbuilding, score_character, score_drawing, score_direction, score_inking_color, score_paneling, score_pacing, score_lettering, final_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	res, err := db.Exec(query, c.Title, c.Author, c.Artist, c.Publisher, c.Year, c.ScorePlot, c.ScoreWorldBuilding, c.ScoreCharacter, c.ScoreDrawing, c.ScoreDirection, c.ScoreInkingColor, c.ScorePaneling, c.ScorePacing, c.ScoreLettering, c.FinalScore)
-	if err != nil {
-		return err
-	}
-	id, err := res.LastInsertId()
-	if err == nil {
-		c.ID = id
-	}
-	return nil
-}
-
-// InsertAnime persists an anime record into the SQLite database.
-func InsertAnime(db *sql.DB, a *models.Anime) error {
-	query := `INSERT INTO anime (title, studio, director, episodes, year, score_plot, score_worldbuilding, score_character, score_char_design, score_animations, score_direction, score_backdrops, score_op, score_ost, score_ed, score_sync, final_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	res, err := db.Exec(query, a.Title, a.Studio, a.Director, a.Episodes, a.Year, a.ScorePlot, a.ScoreWorldBuilding, a.ScoreCharacter, a.ScoreCharDesign, a.ScoreAnimations, a.ScoreDirection, a.ScoreBackdrops, a.ScoreOP, a.ScoreOST, a.ScoreED, a.ScoreSync, a.FinalScore)
-	if err != nil {
-		return err
-	}
-	id, err := res.LastInsertId()
-	if err == nil {
-		a.ID = id
-	}
-	return nil
-}
-
-// GetComicsByScoreRange fetches comics within a score delta for benchmarking.
-func GetComicsByScoreRange(db *sql.DB, score float64, limit int) ([]models.Comic, error) {
-	query := `SELECT id, title, author, artist, publisher, year, final_score, created_at FROM comics ORDER BY ABS(final_score - ?) ASC LIMIT ?`
-	rows, err := db.Query(query, score, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var comics []models.Comic
-	for rows.Next() {
-		var c models.Comic
-		if err := rows.Scan(&c.ID, &c.Title, &c.Author, &c.Artist, &c.Publisher, &c.Year, &c.FinalScore, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		comics = append(comics, c)
-	}
-	return comics, nil
-}
-
-// GetAnimeByScoreRange fetches anime within a score delta for benchmarking.
-func GetAnimeByScoreRange(db *sql.DB, score float64, limit int) ([]models.Anime, error) {
-	query := `SELECT id, title, studio, director, episodes, year, final_score, created_at FROM anime ORDER BY ABS(final_score - ?) ASC LIMIT ?`
-	rows, err := db.Query(query, score, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var animeList []models.Anime
-	for rows.Next() {
-		var a models.Anime
-		if err := rows.Scan(&a.ID, &a.Title, &a.Studio, &a.Director, &a.Episodes, &a.Year, &a.FinalScore, &a.CreatedAt); err != nil {
-			return nil, err
-		}
-		animeList = append(animeList, a)
-	}
-	return animeList, nil
-}
-
-// GetAllComics retrieves all recorded comics including all category scores.
-func GetAllComics(db *sql.DB) ([]models.Comic, error) {
-	query := `SELECT id, title, author, artist, publisher, year, score_plot, score_worldbuilding, score_character, score_drawing, score_direction, score_inking_color, score_paneling, score_pacing, score_lettering, final_score, created_at FROM comics ORDER BY created_at DESC`
-	rows, err := db.Query(query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var comics []models.Comic
-	for rows.Next() {
-		var c models.Comic
-		if err := rows.Scan(&c.ID, &c.Title, &c.Author, &c.Artist, &c.Publisher, &c.Year, &c.ScorePlot, &c.ScoreWorldBuilding, &c.ScoreCharacter, &c.ScoreDrawing, &c.ScoreDirection, &c.ScoreInkingColor, &c.ScorePaneling, &c.ScorePacing, &c.ScoreLettering, &c.FinalScore, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		comics = append(comics, c)
-	}
-	return comics, nil
-}
-
-// GetAllAnime retrieves all recorded anime including all category scores.
-func GetAllAnime(db *sql.DB) ([]models.Anime, error) {
-	query := `SELECT id, title, studio, director, episodes, year, score_plot, score_worldbuilding, score_character, score_char_design, score_animations, score_direction, score_backdrops, score_op, score_ost, score_ed, score_sync, final_score, created_at FROM anime ORDER BY created_at DESC`
-	rows, err := db.Query(query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var animeList []models.Anime
-	for rows.Next() {
-		var a models.Anime
-		if err := rows.Scan(&a.ID, &a.Title, &a.Studio, &a.Director, &a.Episodes, &a.Year, &a.ScorePlot, &a.ScoreWorldBuilding, &a.ScoreCharacter, &a.ScoreCharDesign, &a.ScoreAnimations, &a.ScoreDirection, &a.ScoreBackdrops, &a.ScoreOP, &a.ScoreOST, &a.ScoreED, &a.ScoreSync, &a.FinalScore, &a.CreatedAt); err != nil {
-			return nil, err
-		}
-		animeList = append(animeList, a)
-	}
-	return animeList, nil
-}
-
-// UpdateComic updates an existing comic record in SQLite.
-func UpdateComic(db *sql.DB, c *models.Comic) error {
-	query := `
-	UPDATE comics SET
-	title = ?, author = ?, artist = ?, publisher = ?, year = ?,
-	score_plot = ?, score_worldbuilding = ?, score_character = ?,
-	score_drawing = ?, score_direction = ?, score_inking_color = ?,
-	score_paneling = ?, score_pacing = ?, score_lettering = ?, final_score = ?
-	WHERE id = ?
-	`
-	_, err := db.Exec(query,
-			  c.Title, c.Author, c.Artist, c.Publisher, c.Year,
-		   c.ScorePlot, c.ScoreWorldBuilding, c.ScoreCharacter,
-		   c.ScoreDrawing, c.ScoreDirection, c.ScoreInkingColor,
-		   c.ScorePaneling, c.ScorePacing, c.ScoreLettering, c.FinalScore,
-		   c.ID,
-	)
-	return err
-}
-
-// UpdateAnime updates an existing anime record in SQLite.
-func UpdateAnime(db *sql.DB, a *models.Anime) error {
-	query := `
-	UPDATE anime SET
-	title = ?, studio = ?, director = ?, episodes = ?, year = ?,
-	score_plot = ?, score_worldbuilding = ?, score_character = ?,
-	score_char_design = ?, score_animations = ?, score_direction = ?, score_backdrops = ?,
-	score_op = ?, score_ost = ?, score_ed = ?, score_sync = ?, final_score = ?
-	WHERE id = ?
-	`
-	_, err := db.Exec(query,
-			  a.Title, a.Studio, a.Director, a.Episodes, a.Year,
-		   a.ScorePlot, a.ScoreWorldBuilding, a.ScoreCharacter,
-		   a.ScoreCharDesign, a.ScoreAnimations, a.ScoreDirection, a.ScoreBackdrops,
-		   a.ScoreOP, a.ScoreOST, a.ScoreED, a.ScoreSync, a.FinalScore,
-		   a.ID,
-	)
-	return err
-}
-
-// DeleteComic removes an existing comic record from SQLite by ID.
-func DeleteComic(db *sql.DB, id int64) error {
-	query := `DELETE FROM comics WHERE id = ?`
-	_, err := db.Exec(query, id)
-	return err
-}
-
-// DeleteAnime removes an existing anime record from SQLite by ID.
-func DeleteAnime(db *sql.DB, id int64) error {
-	query := `DELETE FROM anime WHERE id = ?`
-	_, err := db.Exec(query, id)
-	return err
 }

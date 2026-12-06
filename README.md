@@ -45,13 +45,14 @@ go test ./tests/...
 
 | Key | Context | Action |
 | --- | --- | --- |
-| `m` | Dashboard / Archive | Toggle active media type (`Comic` / `Anime`) |
+| `m` | Dashboard / Archive | Cycle active YAML media engine |
 | `Enter` | Dashboard | Open evaluation questionnaire |
 | `s` | Dashboard | Open SQLite Archive & Record Editor |
 | `Tab` / `Left` / `Right` / `h` / `l` | Dashboard / Archive | Cycle active pane |
 | `Tab` / `Down` | Form (Main pane) | Move to next input field (or cycle pane if in side pane) |
 | `Shift+Tab` / `Up` | Form (Main pane) | Move to previous input field (or step back across panes) |
-| `F1` / `F2` / `F3` | Form | Jump directly to evaluation category block |
+| `F1` | Form | Jump directly to Metadata fields (Required & Optional) |
+| `F2` / `F3` / `F4` | Form | Jump directly to evaluation category block 1, 2, or 3 |
 | `Alt+P` / `Ctrl+R` | Form | Cycle focus across Main, Guiding Questions, and Benchmark panes |
 | `Enter` | Form | Validate and submit form immediately from any field |
 | `j` / `k` or `Down` / `Up` | Archive | Move cursor Down / Up through stored entries |
@@ -64,169 +65,15 @@ go test ./tests/...
 ## Configuration & Custom Engines
 Upon startup, the application resolves $HOME/.local/share/Media Rating/Engine/ (or $XDG_DATA_HOME/Media Rating/Engine/). If the directory is empty, default Anime.yaml and Comics.yaml configurations are generated automatically.
 
-You can add any custom .yaml or .yml file to the Engine/ directory to introduce a new media type without recompiling.
-### Book (Fiction)
-```yaml
-name: Books
-score: Stars
-metadata:
-  required:
-    - Title
-  optional:
-    - Author
-    - Publisher
-    - Pages
-    - Year
-questionnaire:
-  blocks:
-    - id: prose_craft
-      name: Prose & Voice
-      weight: 1.5
-      sections:
-        - id: score_writing_style
-          name: Prose & Style
-          weight: 1.5
-          questions:
-            - Is the writing clear, evocative, and suited to the book's tone and genre?
-        - id: score_pacing
-          name: Structure & Pacing
-          weight: 1.0
-          questions:
-            - Do chapters and transitions maintain momentum without dragging or rushing?
-    - id: depth_world
-      name: Ideas, World & Characters
-      weight: 1.5
-      sections:
-        - id: score_concepts
-          name: Core Concepts & World
-          weight: 1.0
-          questions:
-            - Are the central ideas, arguments, or worldbuilding details thorough and compelling?
-        - id: score_cast_depth
-          name: Characters & Depth
-          weight: 1.0
-          questions:
-            - Do characters or case studies feel nuanced, credible, and thoughtfully developed?
-    - id: takeaway
-      name: Resonance & Readability
-      weight: 1.0
-      sections:
-        - id: score_resonance
-          name: Emotional & Intellectual Takeaway
-          weight: 1.0
-          questions:
-            - How strongly does the book reward the reader's time and prompt reflection?
-```
-### Games
-```yaml
-name: Games
-score: Decimal
-metadata:
-  required:
-    - Title
-  optional:
-    - Developer
-    - Publisher
-    - Platform
-    - Year
-questionnaire:
-  blocks:
-    - id: gameplay_loop
-      name: Gameplay & Feel
-      weight: 2.5
-      sections:
-        - id: score_mechanics
-          name: Core Mechanics & Controls
-          weight: 1.5
-          questions:
-            - Are controls responsive, intuitive, and satisfying in moment-to-moment play?
-        - id: score_game_design
-          name: Level Design & Progression
-          weight: 1.0
-          questions:
-            - Does difficulty curve, progression, and level layout keep gameplay engaging?
-    - id: world_art
-      name: World, Narrative & Art
-      weight: 1.0
-      sections:
-        - id: score_game_world
-          name: Story & World
-          weight: 1.0
-          questions:
-            - Does the setting and narrative enhance motivation without getting in the way?
-        - id: score_game_av
-          name: Art Direction & Audio
-          weight: 1.0
-          questions:
-            - How cohesive are visual style, UI clarity, and audio/music cues?
-    - id: technical_polish
-      name: Performance & Polish
-      weight: 1.0
-      sections:
-        - id: score_performance
-          name: Stability & Performance
-          weight: 1.0
-          questions:
-            - Is frame pacing, stability, and bug-free execution solid throughout play?
-```
-### Movies
-```yaml
-name: Movies
-score: Decimal
-metadata:
-  required:
-    - Title
-  optional:
-    - Director
-    - Cast
-    - Genre
-    - Runtime
-    - Year
-questionnaire:
-  blocks:
-    - id: narrative
-      name: Story & Screenplay
-      weight: 2.0
-      sections:
-        - id: score_screenplay
-          name: Screenplay & Structure
-          weight: 1.5
-          questions:
-            - Is the narrative arc coherent, well-paced, and emotionally resonant?
-            - Do dialogue and dramatic beats feel natural and purposeful?
-        - id: score_characters
-          name: Characters & Performances
-          weight: 1.0
-          questions:
-            - Are character arcs clear and supported by strong lead and supporting performances?
-    - id: filmmaking
-      name: Direction & Cinematography
-      weight: 1.5
-      sections:
-        - id: score_direction
-          name: Direction & Blocking
-          weight: 1.5
-          questions:
-            - How effectively does the director stage scenes and build tension?
-        - id: score_cinematography
-          name: Cinematography & Editing
-          weight: 1.0
-          questions:
-            - Do lighting, framing, color palette, and editing rhythm elevate the visuals?
-    - id: sound_impact
-      name: Score & Lasting Impact
-      weight: 1.0
-      sections:
-        - id: score_film_score
-          name: Musical Score & Sound
-          weight: 1.0
-          questions:
-            - Does the original score and sound design reinforce mood without overpowering scenes?
-        - id: score_impact
-          name: Thematic Impact
-          weight: 1.0
-          questions:
-            - Does the film leave a memorable impression after the credits roll?
+You can add any custom .yaml or .yml file to the Engine/ directory to introduce a new media type without recompiling. Changing an engine's score scale (Default, Decimal, Stars) seamlessly adapts existing 0–100 database records on read and edit
+
+A collection of ready-to-use YAML engine templates is available in the examples/engines/ folder of this repository.
+
+To install any of these engines, copy the desired .yaml file(s) into your local engine directory and restart the application:
+
+```bash
+mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/Media Rating/Engine"
+cp examples/engines/*.yaml "${XDG_DATA_HOME:-$HOME/.local/share}/Media Rating/Engine/"
 ```
 ## Project Structure
 
@@ -235,27 +82,23 @@ questionnaire:
 ├── go.mod
 ├── go.sum
 ├── main.go                       # Application bootstrap & entry point
-├── schema.sql                    # Legacy SQLite base schema initializer
+├── schema.sql                    # SQLite base schema initializer
 ├── LICENSE
 ├── README.md
 ├── internal/
 │   ├── calculator/               # Evaluation logic & weighting engines
-│   │   ├── anime.go              # Legacy Anime score wrapper
-│   │   ├── comic.go              # Legacy Comic score wrapper
 │   │   └── engine.go             # Generic config-driven weighted scoring & scale engine
 │   ├── config/                   # Configuration & YAML engine loaders
-│   │   ├── config.go             # Global application paths & legacy config loader
+│   │   ├── config.go             # Global application paths & config loader
 │   │   └── yaml_engine.go        # Engine YAML models, directory loader & validation
 │   ├── db/                       # SQLite drivers, dynamic schemas & SQL queries
-│   │   ├── queries.go            # Dynamic engine CRUD/stats queries & legacy queries
+│   │   ├── queries.go            # Dynamic engine CRUD/stats queries & 0-100 normalization
 │   │   ├── schema.go             # Identifier sanitization & dynamic CREATE TABLE builder
 │   │   └── sqlite.go             # SQLite Store, schema sync & database initialization
-│   ├── models/                   # Shared domain models
-│   │   ├── anime.go              # Legacy Anime struct
-│   │   ├── comic.go              # Legacy Comic struct
+│   ├── models/                   # Dynamic domain state models
 │   │   └── engine_state.go       # EngineDefinition & EngineState for TUI/persistence
 │   └── ui/                       # Bubble Tea TUI components & Lip Gloss styles
-│       ├── model.go              # Core dynamic TUI state & input builder
+│       ├── model.go              # Core dynamic TUI state, scale adaptation & input builder
 │       ├── styles.go             # Color palette & Lip Gloss styles
 │       ├── update.go             # Key handlers, validation & dynamic form/archive events
 │       └── view.go               # Unified Dashboard, Dynamic Form, Archive & Help views

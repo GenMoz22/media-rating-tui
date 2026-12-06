@@ -8,7 +8,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"media-rating-tui/internal/calculator"
 	"media-rating-tui/internal/db"
 )
 
@@ -139,13 +138,17 @@ func (m Model) updateForm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 		case "f1":
 			m.ActivePane = PaneMain
-			m.FocusIndex = m.blockStartIndex(0)
+			m.FocusIndex = m.metadataStartIndex()
 			return m, m.focusCurrentInput()
 		case "f2":
 			m.ActivePane = PaneMain
-			m.FocusIndex = m.blockStartIndex(1)
+			m.FocusIndex = m.blockStartIndex(0)
 			return m, m.focusCurrentInput()
 		case "f3":
+			m.ActivePane = PaneMain
+			m.FocusIndex = m.blockStartIndex(1)
+			return m, m.focusCurrentInput()
+		case "f4":
 			m.ActivePane = PaneMain
 			m.FocusIndex = m.blockStartIndex(2)
 			return m, m.focusCurrentInput()
@@ -217,7 +220,9 @@ func (m *Model) focusCurrentInput() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// submitForm validates and saves dynamic metadata and section scores for the active engine.
+// submitForm validates user-entered metadata and configured-scale scores,
+// evaluates the weighted score on the user's configured scale, and persists
+// both section scores and final score normalized onto the 0-100 scale.
 func (m Model) submitForm() (tea.Model, tea.Cmd) {
 	m.ErrorMsg = ""
 	m.SuccessMsg = ""
@@ -230,6 +235,7 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 	eng := m.activeEngine()
 	minVal, maxVal, scoreHint := GetScoreRange(eng.ScoreType)
 
+	// Step 1: Validate all required fields before parsing or calculating.
 	missingLabels, missingIndices := m.collectMissingRequired()
 	if len(missingLabels) > 0 {
 		m.ActivePane = PaneMain
@@ -239,8 +245,10 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 	}
 
 	metaValues := make(map[string]any)
-	scoreValues := make(map[string]float64)
+	configuredScores := make(map[string]float64)
+	normalizedScores100 := make(map[string]float64)
 
+	// Step 2: Parse and validate metadata and configured-scale scores.
 	for i, spec := range m.FieldSpecs {
 		if i >= len(m.Inputs) {
 			continue
@@ -248,21 +256,22 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 		rawVal := strings.TrimSpace(m.Inputs[i].Value())
 
 		if spec.Kind == FieldMetadata {
-			if spec.Key == "year" || spec.Key == "episodes" || spec.Key == "volumes" || spec.Key == "chapters" {
-				if rawVal != "" {
-					num, err := strconv.Atoi(rawVal)
-					if err != nil || num < 0 {
-						m.ActivePane = PaneMain
-						m.FocusIndex = i
-						m.ErrorMsg = fmt.Sprintf("Invalid %s: enter a valid non-negative integer or leave empty.", spec.Label)
-						return m, m.focusCurrentInput()
+			switch spec.Key {
+				case "year", "episodes", "volumes", "chapters", "season", "count":
+					if rawVal != "" {
+						num, err := strconv.Atoi(rawVal)
+						if err != nil || num < 0 {
+							m.ActivePane = PaneMain
+							m.FocusIndex = i
+							m.ErrorMsg = fmt.Sprintf("Invalid %s: enter a valid non-negative integer or leave empty.", spec.Label)
+							return m, m.focusCurrentInput()
+						}
+						metaValues[spec.Key] = num
+					} else {
+						metaValues[spec.Key] = nil
 					}
-					metaValues[spec.Key] = num
-				} else {
-					metaValues[spec.Key] = nil
-				}
-			} else {
-				metaValues[spec.Key] = rawVal
+				default:
+					metaValues[spec.Key] = rawVal
 			}
 			continue
 		}
@@ -272,15 +281,16 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 			if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val < minVal || val > maxVal {
 				m.ActivePane = PaneMain
 				m.FocusIndex = i
-				m.ErrorMsg = fmt.Sprintf("Invalid score for %s: must be a number between %.1f and %.1f %s.", spec.Label, minVal, maxVal, scoreHint)
+				m.ErrorMsg = fmt.Sprintf("Invalid score for %s: must be a number between %.0f and %.0f %s.", spec.Label, minVal, maxVal, scoreHint)
 				return m, m.focusCurrentInput()
 			}
-			scoreValues[spec.SectionID] = val
+			configuredScores[spec.SectionID] = val
+			normalizedScores100[spec.SectionID] = db.NormalizeScoreTo100(val, eng.ScoreType)
 		}
 	}
 
-	cfg := eng.ToEngineConfig()
-	evalRes, err := calculator.EvaluateEngine(cfg, scoreValues)
+	// Step 3: Evaluate weighted score using the user's configured scale, then normalize to 0-100 for DB storage.
+	finalScore100, err := m.computeFinalScore100(configuredScores)
 	if err != nil {
 		m.ErrorMsg = fmt.Sprintf("Calculation Error: %v", err)
 		return m, nil
@@ -291,10 +301,11 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 		EngineName: eng.Name,
 		TableName:  eng.TableName,
 		Metadata:   metaValues,
-		Scores:     scoreValues,
-		FinalScore: evalRes.FinalScore10,
+		Scores:     normalizedScores100,
+		FinalScore: finalScore100,
 	}
 
+	cfg := eng.ToEngineConfig()
 	action := "Recorded"
 	if m.EditingID > 0 {
 		err = m.Store.UpdateEngineRecord(cfg, rec)
@@ -311,7 +322,7 @@ func (m Model) submitForm() (tea.Model, tea.Cmd) {
 
 	title := extractRecordTitle(*rec)
 	m.refreshActiveEngineData()
-	m.SuccessMsg = fmt.Sprintf("%s %s \"%s\" (Final Score: %.2f).", action, eng.Name, title, rec.FinalScore)
+	m.SuccessMsg = fmt.Sprintf("%s %s \"%s\" (Final Score: %s).", action, eng.Name, title, formatScore100ForEngine(rec.FinalScore, eng.ScoreType))
 	m.State = StateSelector
 	m.ActivePane = PaneMain
 	m.EditingID = 0

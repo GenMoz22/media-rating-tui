@@ -1,0 +1,56 @@
+name: Movies
+score: Default
+metadata:
+  required:
+    - Title
+  optional:
+    - Director
+    - Cast
+    - Genre
+    - Runtime
+    - Year
+questionnaire:
+  blocks:
+    - id: narrative
+      name: Story & Screenplay
+      weight: 2.0
+      sections:
+        - id: score_screenplay
+          name: Screenplay & Structure
+          weight: 1.5
+          questions:
+            - Is the narrative arc coherent, well-paced, and emotionally resonant?
+            - Do dialogue and dramatic beats feel natural and purposeful?
+        - id: score_characters
+          name: Characters & Performances
+          weight: 1.0
+          questions:
+            - Are character arcs clear and supported by strong lead and supporting performances?
+    - id: filmmaking
+      name: Direction & Cinematography
+      weight: 1.5
+      sections:
+        - id: score_direction
+          name: Direction & Blocking
+          weight: 1.5
+          questions:
+            - How effectively does the director stage scenes and build tension?
+        - id: score_cinematography
+          name: Cinematography & Editing
+          weight: 1.0
+          questions:
+            - Do lighting, framing, color palette, and editing rhythm elevate the visuals?
+    - id: sound_impact
+      name: Score & Lasting Impact
+      weight: 1.0
+      sections:
+        - id: score_film_score
+          name: Musical Score & Sound
+          weight: 1.0
+          questions:
+            - Does the original score and sound design reinforce mood without overpowering scenes?
+        - id: score_impact
+          name: Thematic Impact
+          weight: 1.0
+          questions:
+            - Does the film leave a memorable impression after the credits roll?
