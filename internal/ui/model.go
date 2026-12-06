@@ -3,12 +3,15 @@ package ui
 import (
 	"database/sql"
 	"fmt"
+	"math"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"media-rating-tui/internal/calculator"
 	"media-rating-tui/internal/config"
 	"media-rating-tui/internal/db"
 	"media-rating-tui/internal/models"
@@ -24,16 +27,6 @@ const (
 	StateHelp
 )
 
-// MediaType represents the active media category.
-type MediaType int
-
-const (
-	MediaComic MediaType = iota
-	MediaAnime
-	MediaBook
-	MediaMovie
-)
-
 // ActivePane identifies which panel has focus (Multi-pane views).
 type ActivePane int
 
@@ -43,49 +36,63 @@ const (
 	PaneSideBottom
 )
 
-// FieldSpec describes an input field, its required status, and its guiding prompts.
+// FieldKind distinguishes metadata fields from questionnaire score sections.
+type FieldKind int
+
+const (
+	FieldMetadata FieldKind = iota
+	FieldScore
+)
+
+// FieldSpec describes a dynamic input field generated from an EngineDefinition.
 type FieldSpec struct {
+	Kind          FieldKind
+	Key           string
 	Label         string
 	Required      bool
 	IsScore       bool
-	GuideQuestion string
-	Criteria      []string
+	BlockIndex    int
+	BlockID       string
+	BlockName     string
+	BlockWeight   float64
+	SectionID     string
+	SectionName   string
+	SectionWeight float64
+	Questions     []string
 }
 
-// GetScoreRange returns the minimum, maximum, and display hint string for score inputs based on config score type.
-func GetScoreRange(scoreType string) (min, max float64, labelHint string) {
-	switch strings.ToLower(scoreType) {
-		case "decimal":
+// GetScoreRange returns the minimum, maximum, and display hint string for a score scale.
+func GetScoreRange(scoreType config.ScoreType) (minVal, maxVal float64, labelHint string) {
+	switch scoreType {
+		case config.ScoreTypeDecimal:
 			return 0.0, 10.0, "(0-10)"
-		case "stars":
+		case config.ScoreTypeStars:
 			return 0.0, 5.0, "(0-5)"
 		default:
 			return 0.0, 100.0, "(0-100)"
 	}
 }
 
-// Model holds the complete TUI runtime state.
+// Model holds the complete TUI runtime state driven by YAML engine definitions.
 type Model struct {
 	DB            *sql.DB
+	Store         *db.Store
 	Cfg           config.Config
+	EngineState   *models.EngineState
 	State         ViewState
-	MediaType     MediaType
 	ActivePane    ActivePane
 	FocusIndex    int
 	Inputs        []textinput.Model
 	FieldSpecs    []FieldSpec
-	ComicModel    models.Comic
-	AnimeModel    models.Anime
-	ComicsList    []models.Comic
-	AnimeList     []models.Anime
+	Records       []db.EngineRecord
+	Stats         *db.EngineStats
 	ErrorMsg      string
 	SuccessMsg    string
-	Saved         bool
 	Width         int
 	Height        int
-	EditingID     int64 // Non-zero if we are updating an existing record
+	EditingID     int64 // Non-zero when updating an existing record
 	ArchiveCursor int   // Selected index in archive view
-	ConfirmDelete bool  // True when awaiting confirmation to delete the selected archive entry
+	ConfirmDelete bool  // True when awaiting confirmation to delete selected record
 }
 
 // Init satisfies the tea.Model interface requirement.
@@ -93,318 +100,164 @@ func (m Model) Init() tea.Cmd {
 	return textinput.Blink
 }
 
-// NewModel instantiates the primary Bubble Tea model.
-func NewModel(database *sql.DB, cfg config.Config) Model {
-	m := Model{
-		DB:         database,
-		Cfg:        cfg,
-		State:      StateSelector,
-		MediaType:  MediaComic,
-		ActivePane: PaneMain,
-		Width:      120,
-		Height:     36,
+// NewModel instantiates the primary Bubble Tea model using dynamic YAML engines.
+func NewModel(database *sql.DB, cfg config.Config, engineState *models.EngineState) Model {
+	store := db.NewStore(database)
+	state := engineState
+	if state == nil || len(state.Engines) == 0 {
+		engines, err := store.ReloadEngines()
+		if err == nil && len(engines) > 0 {
+			defs := make([]models.EngineDefinition, 0, len(engines))
+			for _, eng := range engines {
+				tbl, tblErr := db.SanitizeTableName(eng.Name)
+				if tblErr != nil {
+					continue
+				}
+				if _, ensureErr := store.EnsureEngineTable(eng); ensureErr != nil {
+					continue
+				}
+				if def, defErr := models.NewEngineDefinition(eng, tbl); defErr == nil {
+					defs = append(defs, def)
+				}
+			}
+			if built, buildErr := models.NewEngineState(defs); buildErr == nil {
+				state = built
+			}
+		}
 	}
-	m.refreshLists()
+
+	m := Model{
+		DB:          database,
+		Store:       store,
+		Cfg:         cfg,
+		EngineState: state,
+		State:       StateSelector,
+		ActivePane:  PaneMain,
+		Width:       120,
+		Height:      36,
+	}
+	m.refreshActiveEngineData()
 	m.initInputs()
 	return m
 }
 
-// refreshLists reloads stored records from SQLite for the active media type.
-func (m *Model) refreshLists() {
-	if m.DB == nil {
+// activeEngine returns the currently selected EngineDefinition, or a safe fallback if none is loaded.
+func (m Model) activeEngine() models.EngineDefinition {
+	if m.EngineState != nil {
+		if eng, ok := m.EngineState.ActiveEngine(); ok {
+			return eng
+		}
+	}
+	return models.EngineDefinition{
+		Name:      "Default",
+		TableName: "defaults",
+		ScoreType: config.ScoreTypeDefault,
+		MinScore:  0,
+		MaxScore:  100,
+		RequiredMeta: []models.MetadataField{
+			{Key: "title", Label: "Title", Required: true},
+		},
+		Blocks: []models.BlockDefinition{
+			{
+				ID:     "general",
+				Name:   "General Evaluation",
+				Weight: 1.0,
+				Sections: []models.SectionDefinition{
+					{
+						ID:        "score_overall",
+						Name:      "Overall Score",
+						Weight:    1.0,
+						Questions: []string{"How would you rate this item overall?"},
+					},
+				},
+			},
+		},
+		SectionIDsOrder: []string{"score_overall"},
+	}
+}
+
+// refreshActiveEngineData reloads records and aggregate statistics from SQLite for the active engine.
+func (m *Model) refreshActiveEngineData() {
+	eng := m.activeEngine()
+	if m.Store == nil || m.DB == nil {
+		m.Records = nil
+		m.Stats = &db.EngineStats{EngineName: eng.Name, TableName: eng.TableName}
 		return
 	}
-	if m.MediaType == MediaComic {
-		if list, err := db.GetAllComics(m.DB); err == nil {
-			m.ComicsList = list
-		}
-	} else if m.MediaType == MediaAnime {
-		if list, err := db.GetAllAnime(m.DB); err == nil {
-			m.AnimeList = list
-		}
-	}
-}
 
-// getMediaConfig retrieves the appropriate configuration block for the active media type based on config.yaml structure.
-func (m *Model) getMediaConfig() config.MediaConfig {
-	switch m.MediaType {
-		case MediaComic:
-			return m.Cfg.Settings.Comic
-		case MediaAnime:
-			return m.Cfg.Settings.Anime
-		default:
-			return config.MediaConfig{Score: "default"}
-	}
-}
-
-func comicFieldSpecs() []FieldSpec {
-	return []FieldSpec{
-		{
-			Label:         "Title",
-			Required:      true,
-			GuideQuestion: "What is the official title of the comic or series?",
-			Criteria:      []string{"Use exact title for clean archive indexing", "Required field before saving"},
-		},
-		{
-			Label:         "Author",
-			Required:      false,
-			GuideQuestion: "Who wrote the story, script, or narrative concept?",
-			Criteria:      []string{"List lead writer(s)", "Leave blank if unknown or anthology"},
-		},
-		{
-			Label:         "Artist",
-			Required:      false,
-			GuideQuestion: "Who is responsible for the primary artwork or illustration?",
-			Criteria:      []string{"Credit penciler/illustrator", "Useful for tracking visual collaborators"},
-		},
-		{
-			Label:         "Publisher",
-			Required:      false,
-			GuideQuestion: "Which imprint or publisher released the work?",
-			Criteria:      []string{"Helps group editions and regional releases"},
-		},
-		{
-			Label:         "Year",
-			Required:      false,
-			GuideQuestion: "In what year was the work or volume published?",
-			Criteria:      []string{"Enter a 4-digit year (e.g. 2024)", "Leave empty if unverified"},
-		},
-		{
-			Label:         "Plot",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How cohesive, engaging, and well-structured is the main storyline?",
-			Criteria:      []string{"Narrative hook, stakes, and twists", "Consistency and payoff across arcs"},
-		},
-		{
-			Label:         "World Building",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How believable, rich, and internally consistent is the setting?",
-			Criteria:      []string{"Lore depth, rules, and faction dynamics", "Integration of setting with daily life"},
-		},
-		{
-			Label:         "Character Dev",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "Do characters feel distinct, motivated, and meaningfully developed?",
-			Criteria:      []string{"Protagonist arc and supporting cast", "Dialogue voice and interpersonal chemistry"},
-		},
-		{
-			Label:         "Drawing",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "What is the technical quality and expressiveness of the linework and anatomy?",
-			Criteria:      []string{"Line precision, proportions, and detail", "Consistency under high-action or emotional scenes"},
-		},
-		{
-			Label:         "Direction",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How effectively does page composition guide attention and mood?",
-			Criteria:      []string{"Framing, camera angles, and focal points", "Dramatic emphasis on key reveals"},
-		},
-		{
-			Label:         "Inking & Color",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How well do ink weights, screentones, or colors enhance depth and tone?",
-			Criteria:      []string{"Contrast, shading, and palette harmony", "Atmosphere and visual separation"},
-		},
-		{
-			Label:         "Paneling",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How readable, dynamic, and purposeful is the panel layout on each page?",
-			Criteria:      []string{"Eye flow across panels and gutters", "Pacing variation via panel size and shape"},
-		},
-		{
-			Label:         "Visual Pacing",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "Does the story breathe naturally without rushing or dragging scenes?",
-			Criteria:      []string{"Scene transitions and silent beats", "Tension buildup and release"},
-		},
-		{
-			Label:         "Lettering",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "Are speech bubbles, captions, and SFX clean, legible, and well placed?",
-			Criteria:      []string{"Reading order clarity and bubble placement", "Integration of sound effects with art"},
-		},
-	}
-}
-
-func animeFieldSpecs() []FieldSpec {
-	return []FieldSpec{
-		{
-			Label:         "Title",
-			Required:      true,
-			GuideQuestion: "What is the title of the anime series or film?",
-			Criteria:      []string{"Use primary title consistently", "Required field before saving"},
-		},
-		{
-			Label:         "Studio",
-			Required:      false,
-			GuideQuestion: "Which animation studio produced the title?",
-			Criteria:      []string{"Main production studio (e.g. Kyoto Animation, MAPPA)"},
-		},
-		{
-			Label:         "Director",
-			Required:      false,
-			GuideQuestion: "Who served as series or film director?",
-			Criteria:      []string{"Series director (Kantoku) or episode/film director"},
-		},
-		{
-			Label:         "Episodes",
-			Required:      false,
-			GuideQuestion: "How many episodes are included in this entry?",
-			Criteria:      []string{"Integer count (e.g. 12, 24, or 1 for movie)"},
-		},
-		{
-			Label:         "Year",
-			Required:      false,
-			GuideQuestion: "In what year did the anime air or release?",
-			Criteria:      []string{"4-digit release/premiere year (e.g. 2025)"},
-		},
-		{
-			Label:         "Plot",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How compelling, coherent, and well-paced is the overarching plot?",
-			Criteria:      []string{"Premise execution, conflict, and resolution", "Avoidance of plot holes or filler drag"},
-		},
-		{
-			Label:         "World Building",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How immersive and logical is the universe, lore, and system design?",
-			Criteria:      []string{"World rules, history, and cultural texture", "Environmental storytelling"},
-		},
-		{
-			Label:         "Character Dev",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How resonant are character motivations, growth, and relationships?",
-			Criteria:      []string{"Emotional depth and arc progression", "Believable choices under pressure"},
-		},
-		{
-			Label:         "Character Design",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "Are character silhouettes, outfits, and expressions distinctive and faithful?",
-			Criteria:      []string{"Visual identity and readability", "Consistency with source material or tone"},
-		},
-		{
-			Label:         "Animations",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How fluid, impactful, and well-executed is the movement and sakuga?",
-			Criteria:      []string{"Key animation, timing, and weight", "Action choreography or expressive acting"},
-		},
-		{
-			Label:         "Direction",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How strong is the episode/scene staging, storyboard, and visual storytelling?",
-			Criteria:      []string{"Shot composition, cuts, and visual metaphors", "Emotional framing of key moments"},
-		},
-		{
-			Label:         "Backdrops",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How detailed, atmospheric, and cohesive are the background paintings?",
-			Criteria:      []string{"Lighting, depth, and scenery detail", "Harmony with foreground characters"},
-		},
-		{
-			Label:         "Opening / OP",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How effective are the opening song, visuals, and thematic mood?",
-			Criteria:      []string{"Musical catchiness and editing sync", "Visual symbolism and tone setting"},
-		},
-		{
-			Label:         "OST",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How well does the background score support scenes and evoke emotion?",
-			Criteria:      []string{"Leitmotifs, instrumentation, and variety", "Placement during tense or emotional beats"},
-		},
-		{
-			Label:         "Ending / ED",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How memorable is the ending sequence as a wind-down after each episode?",
-			Criteria:      []string{"Song quality and visual concept", "Transition from main episode climax"},
-		},
-		{
-			Label:         "Sync & SFX",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "How crisp are sound effects, foley, and audio-visual synchronization?",
-			Criteria:      []string{"Impact weight of SFX and ambience", "Lip-sync and audio cue alignment"},
-		},
-	}
-}
-
-func genericFieldSpecs() []FieldSpec {
-	return []FieldSpec{
-		{
-			Label:         "Title",
-			Required:      true,
-			GuideQuestion: "What is the title of the work being evaluated?",
-			Criteria:      []string{"Required field before saving"},
-		},
-		{
-			Label:         "Creator",
-			Required:      false,
-			GuideQuestion: "Who is the primary creator, author, or director?",
-			Criteria:      []string{"Optional metadata field"},
-		},
-		{
-			Label:         "Year",
-			Required:      false,
-			GuideQuestion: "In what year was the work released?",
-			Criteria:      []string{"Optional 4-digit year"},
-		},
-		{
-			Label:         "Score",
-			Required:      true,
-			IsScore:       true,
-			GuideQuestion: "What overall score does this work deserve?",
-			Criteria:      []string{"Required score within configured scale"},
-		},
-	}
-}
-
-// initInputs initializes the form input fields dynamically based on the active media configuration.
-func (m *Model) initInputs() {
-	mediaCfg := m.getMediaConfig()
-	_, _, scoreHint := GetScoreRange(mediaCfg.Score)
-
-	if m.MediaType == MediaComic {
-		m.FieldSpecs = comicFieldSpecs()
-	} else if m.MediaType == MediaAnime {
-		m.FieldSpecs = animeFieldSpecs()
+	cfg := eng.ToEngineConfig()
+	if records, err := m.Store.GetAllEngineRecords(cfg); err == nil {
+		m.Records = records
 	} else {
-		m.FieldSpecs = genericFieldSpecs()
+		m.Records = nil
 	}
 
-	inputWidth := m.formInputWidth()
-	inputs := make([]textinput.Model, 0, len(m.FieldSpecs))
+	if stats, err := m.Store.GetEngineStats(cfg); err == nil {
+		m.Stats = stats
+	} else {
+		m.Stats = &db.EngineStats{EngineName: eng.Name, TableName: eng.TableName}
+	}
+}
 
-	for i, spec := range m.FieldSpecs {
+// initInputs builds textinputs and FieldSpecs dynamically from the active EngineDefinition.
+func (m *Model) initInputs() {
+	eng := m.activeEngine()
+	_, _, scoreHint := GetScoreRange(eng.ScoreType)
+
+	var specs []FieldSpec
+	for _, meta := range eng.AllMetadata() {
+		specs = append(specs, FieldSpec{
+			Kind:     FieldMetadata,
+			Key:      meta.Key,
+			Label:    meta.Label,
+			Required: meta.Required,
+			IsScore:  false,
+			Questions: []string{
+				fmt.Sprintf("Enter %s metadata for %s.", meta.Label, eng.Name),
+			},
+		})
+	}
+
+	for bIdx, block := range eng.Blocks {
+		for _, sec := range block.Sections {
+			qs := append([]string(nil), sec.Questions...)
+			if len(qs) == 0 {
+				qs = []string{fmt.Sprintf("Evaluate %s within %s.", sec.Name, block.Name)}
+			}
+			specs = append(specs, FieldSpec{
+				Kind:          FieldScore,
+				Key:           strings.ToLower(strings.TrimSpace(sec.ID)),
+				       Label:         sec.Name,
+				       Required:      true,
+				       IsScore:       true,
+				       BlockIndex:    bIdx,
+				       BlockID:       block.ID,
+				       BlockName:     block.Name,
+				       BlockWeight:   block.Weight,
+				       SectionID:     sec.ID,
+				       SectionName:   sec.Name,
+				       SectionWeight: sec.Weight,
+				       Questions:     qs,
+			})
+		}
+	}
+
+	m.FieldSpecs = specs
+	inputWidth := m.formInputWidth()
+	inputs := make([]textinput.Model, 0, len(specs))
+
+	for i, spec := range specs {
 		t := textinput.New()
 		reqMarker := ""
 		if spec.Required {
 			reqMarker = " *"
 		}
-		placeholder := spec.Label + reqMarker
 		if spec.IsScore {
-			placeholder = fmt.Sprintf("%s %s%s", spec.Label, scoreHint, reqMarker)
+			t.Placeholder = fmt.Sprintf("%s %s%s", spec.Label, scoreHint, reqMarker)
+		} else {
+			t.Placeholder = spec.Label + reqMarker
 		}
-		t.Placeholder = placeholder
-		t.CharLimit = 100
+		t.CharLimit = 120
 		t.Width = inputWidth
 		if i == 0 {
 			t.Focus()
@@ -441,58 +294,220 @@ func (m *Model) resizeInputs() {
 	}
 }
 
-// loadComicInputs populates form inputs with existing comic record values for editing.
-func (m *Model) loadComicInputs(c models.Comic) {
-	if len(m.Inputs) < 14 {
-		return
+// loadRecordInputs populates dynamic inputs from an existing EngineRecord for editing.
+func (m *Model) loadRecordInputs(rec db.EngineRecord) {
+	metaLookup := make(map[string]any, len(rec.Metadata))
+	for k, v := range rec.Metadata {
+		metaLookup[strings.ToLower(strings.TrimSpace(k))] = v
 	}
-	m.Inputs[0].SetValue(c.Title)
-	m.Inputs[1].SetValue(c.Author)
-	m.Inputs[2].SetValue(c.Artist)
-	m.Inputs[3].SetValue(c.Publisher)
-	if c.Year > 0 {
-		m.Inputs[4].SetValue(strconv.Itoa(c.Year))
-	} else {
-		m.Inputs[4].SetValue("")
+	scoreLookup := make(map[string]float64, len(rec.Scores))
+	for k, v := range rec.Scores {
+		scoreLookup[strings.ToLower(strings.TrimSpace(k))] = v
 	}
-	m.Inputs[5].SetValue(fmt.Sprintf("%.1f", c.ScorePlot))
-	m.Inputs[6].SetValue(fmt.Sprintf("%.1f", c.ScoreWorldBuilding))
-	m.Inputs[7].SetValue(fmt.Sprintf("%.1f", c.ScoreCharacter))
-	m.Inputs[8].SetValue(fmt.Sprintf("%.1f", c.ScoreDrawing))
-	m.Inputs[9].SetValue(fmt.Sprintf("%.1f", c.ScoreDirection))
-	m.Inputs[10].SetValue(fmt.Sprintf("%.1f", c.ScoreInkingColor))
-	m.Inputs[11].SetValue(fmt.Sprintf("%.1f", c.ScorePaneling))
-	m.Inputs[12].SetValue(fmt.Sprintf("%.1f", c.ScorePacing))
-	m.Inputs[13].SetValue(fmt.Sprintf("%.1f", c.ScoreLettering))
+
+	for i, spec := range m.FieldSpecs {
+		if i >= len(m.Inputs) {
+			break
+		}
+		if spec.Kind == FieldMetadata {
+			if val, ok := metaLookup[spec.Key]; ok && val != nil {
+				switch typed := val.(type) {
+					case string:
+						m.Inputs[i].SetValue(typed)
+					case int:
+						if typed > 0 {
+							m.Inputs[i].SetValue(strconv.Itoa(typed))
+						} else {
+							m.Inputs[i].SetValue("")
+						}
+					case int64:
+						if typed > 0 {
+							m.Inputs[i].SetValue(strconv.FormatInt(typed, 10))
+						} else {
+							m.Inputs[i].SetValue("")
+						}
+					case float64:
+						if typed > 0 {
+							m.Inputs[i].SetValue(strconv.FormatFloat(typed, 'f', -1, 64))
+						} else {
+							m.Inputs[i].SetValue("")
+						}
+					default:
+						m.Inputs[i].SetValue(fmt.Sprint(typed))
+				}
+			}
+		} else if spec.Kind == FieldScore {
+			val := scoreLookup[spec.Key]
+			m.Inputs[i].SetValue(fmt.Sprintf("%.1f", val))
+		}
+	}
 }
 
-// loadAnimeInputs populates form inputs with existing anime record values for editing.
-func (m *Model) loadAnimeInputs(a models.Anime) {
-	if len(m.Inputs) < 16 {
-		return
+// blockStartIndex returns the first FieldSpec index belonging to questionnaire block blockIdx.
+func (m Model) blockStartIndex(blockIdx int) int {
+	if blockIdx < 0 {
+		return 0
 	}
-	m.Inputs[0].SetValue(a.Title)
-	m.Inputs[1].SetValue(a.Studio)
-	m.Inputs[2].SetValue(a.Director)
-	if a.Episodes > 0 {
-		m.Inputs[3].SetValue(strconv.Itoa(a.Episodes))
-	} else {
-		m.Inputs[3].SetValue("")
+	for i, spec := range m.FieldSpecs {
+		if spec.Kind == FieldScore && spec.BlockIndex == blockIdx {
+			return i
+		}
 	}
-	if a.Year > 0 {
-		m.Inputs[4].SetValue(strconv.Itoa(a.Year))
-	} else {
-		m.Inputs[4].SetValue("")
+	return 0
+}
+
+// collectMissingRequired checks all required fields and returns their labels and indices.
+func (m Model) collectMissingRequired() ([]string, []int) {
+	var missingLabels []string
+	var missingIndices []int
+
+	for i, spec := range m.FieldSpecs {
+		if !spec.Required || i >= len(m.Inputs) {
+			continue
+		}
+		if strings.TrimSpace(m.Inputs[i].Value()) == "" {
+			missingLabels = append(missingLabels, spec.Label)
+			missingIndices = append(missingIndices, i)
+		}
 	}
-	m.Inputs[5].SetValue(fmt.Sprintf("%.1f", a.ScorePlot))
-	m.Inputs[6].SetValue(fmt.Sprintf("%.1f", a.ScoreWorldBuilding))
-	m.Inputs[7].SetValue(fmt.Sprintf("%.1f", a.ScoreCharacter))
-	m.Inputs[8].SetValue(fmt.Sprintf("%.1f", a.ScoreCharDesign))
-	m.Inputs[9].SetValue(fmt.Sprintf("%.1f", a.ScoreAnimations))
-	m.Inputs[10].SetValue(fmt.Sprintf("%.1f", a.ScoreDirection))
-	m.Inputs[11].SetValue(fmt.Sprintf("%.1f", a.ScoreBackdrops))
-	m.Inputs[12].SetValue(fmt.Sprintf("%.1f", a.ScoreOP))
-	m.Inputs[13].SetValue(fmt.Sprintf("%.1f", a.ScoreOST))
-	m.Inputs[14].SetValue(fmt.Sprintf("%.1f", a.ScoreED))
-	m.Inputs[15].SetValue(fmt.Sprintf("%.1f", a.ScoreSync))
+	return missingLabels, missingIndices
+}
+
+func (m Model) missingIndexSet() ([]int, map[int]bool) {
+	return m.collectMissingRequiredIndexSet()
+}
+
+func (m Model) collectMissingRequiredIndexSet() ([]int, map[int]bool) {
+	indices, labels := m.collectMissingRequiredIndices()
+	set := make(map[int]bool, len(indices))
+	for _, idx := range indices {
+		set[idx] = true
+	}
+	_ = labels
+	return indices, set
+}
+
+func (m Model) collectMissingRequiredIndices() ([]int, []string) {
+	var indices []int
+	var labels []string
+	for i, spec := range m.FieldSpecs {
+		if !spec.Required || i >= len(m.Inputs) {
+			continue
+		}
+		if strings.TrimSpace(m.Inputs[i].Value()) == "" {
+			indices = append(indices, i)
+			labels = append(labels, spec.Label)
+		}
+	}
+	return indices, labels
+}
+
+// estimateLiveScore evaluates currently entered numeric scores via the engine calculator.
+func (m Model) estimateLiveScore() (float64, bool) {
+	eng := m.activeEngine()
+	rawScores := make(map[string]float64)
+	validCount := 0
+
+	for i, spec := range m.FieldSpecs {
+		if !spec.IsScore || i >= len(m.Inputs) {
+			continue
+		}
+		rawStr := strings.TrimSpace(m.Inputs[i].Value())
+		if rawStr == "" {
+			continue
+		}
+		v, err := strconv.ParseFloat(rawStr, 64)
+		if err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			rawScores[spec.SectionID] = v
+			validCount++
+		}
+	}
+
+	if validCount == 0 {
+		return 0, false
+	}
+
+	res, err := calculator.EvaluateEngine(eng.ToEngineConfig(), rawScores)
+	if err != nil {
+		return 0, false
+	}
+	return res.FinalScore10, true
+}
+
+// findSimilarRecords returns records from the active engine ordered by closeness to targetScore.
+func (m Model) findSimilarRecords(targetScore float64, limit int) []SimilarTitle {
+	if limit <= 0 {
+		limit = 5
+	}
+	if len(m.Records) == 0 {
+		return nil
+	}
+
+	items := make([]SimilarTitle, 0, len(m.Records))
+	for _, rec := range m.Records {
+		if m.EditingID > 0 && rec.ID == m.EditingID {
+			continue
+		}
+		title := extractRecordTitle(rec)
+		year := extractRecordYear(rec)
+		items = append(items, SimilarTitle{
+			Title: title,
+			Year:  year,
+			Score: rec.FinalScore,
+			Diff:  math.Abs(rec.FinalScore - targetScore),
+		})
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].Diff != items[j].Diff {
+			return items[i].Diff < items[j].Diff
+		}
+		return items[i].Title < items[j].Title
+	})
+
+	if len(items) > limit {
+		return items[:limit]
+	}
+	return items
+}
+
+func extractRecordTitle(rec db.EngineRecord) string {
+	for _, key := range []string{"title", "name"} {
+		if val, ok := rec.Metadata[key]; ok && val != nil {
+			s := strings.TrimSpace(fmt.Sprint(val))
+			if s != "" {
+				return s
+			}
+		}
+	}
+	for _, val := range rec.Metadata {
+		if val != nil {
+			s := strings.TrimSpace(fmt.Sprint(val))
+			if s != "" {
+				return s
+			}
+		}
+	}
+	return fmt.Sprintf("Record #%d", rec.ID)
+}
+
+func extractRecordYear(rec db.EngineRecord) int {
+	val, ok := rec.Metadata["year"]
+	if !ok || val == nil {
+		return 0
+	}
+	switch v := val.(type) {
+		case int:
+			return v
+		case int64:
+			return int(v)
+		case float64:
+			return int(v)
+		case string:
+			parsed, err := strconv.Atoi(strings.TrimSpace(v))
+			if err == nil {
+				return parsed
+			}
+	}
+	return 0
 }
