@@ -6,6 +6,7 @@
 *.dylib
 media-rating-tui
 media-rating-tui.*
+dist/
 
 # Test and profiling artifacts
 *.test
