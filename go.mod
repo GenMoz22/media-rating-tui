@@ -1,6 +1,6 @@
 module media-rating-tui
 
-go 1.21
+go 1.26.4
 
 require (
 	github.com/charmbracelet/bubbles v0.18.0
